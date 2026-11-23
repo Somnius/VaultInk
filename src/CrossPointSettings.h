@@ -408,8 +408,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sshTextSize = 16;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
-  // Dictionary folder name under /dictionaries (empty = no dictionary)
-  char dictionaryName[32] = "";
+  // Dictionary folder name under /dictionaries (empty = no dictionary).
+  // Sized to DictionaryRegistry::MAX_NAME_BYTES (checked in SettingsList.h):
+  // a UTF-8 folder name can take 2 or 3 bytes per character.
+  char dictionaryName[128] = "";
   // Master switch for all SD-card plugin discovery/execution. New installs keep
   // this disabled; settings migration enables it when pre-existing plugin files
   // are found so a firmware update never silently disables an existing setup.
