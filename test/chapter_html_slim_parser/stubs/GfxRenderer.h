@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace BidiUtils {
 enum class BidiBaseDir : signed char { AUTO = -1, LTR = 0, RTL = 1 };
@@ -23,7 +24,10 @@ class GfxRenderer {
   std::function<void()> onFontPrepare;
   enum class TextMeasureMode { Layout, Rendered };
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
-  RenderMode getRenderMode() const { return BW; }
+  RenderMode renderMode = BW;
+  bool absoluteGrayPlanes = false;
+  RenderMode getRenderMode() const { return renderMode; }
+  bool grayPlanesAreAbsolute() const { return absoluteGrayPlanes; }
   // The fixture has no framebuffer to lend; image probes run as without a loan.
   class FrameBufferLoan {
    public:
@@ -53,8 +57,18 @@ class GfxRenderer {
     top = 10;
     return true;
   }
-  void drawText(int, int, int, const char*, bool, EpdFontFamily::Style,
-                BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {}
+  struct TextDraw {
+    int x;
+    std::string text;
+    EpdFontFamily::Style style;
+    BidiUtils::BidiBaseDir direction;
+  };
+  // Every string drawText received, in order.
+  mutable std::vector<TextDraw> textDraws;
+  void drawText(int, int x, int, const char* text, bool, EpdFontFamily::Style style,
+                BidiUtils::BidiBaseDir direction = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {
+    textDraws.push_back({x, text, style, direction});
+  }
   int getTextWidth(int font, const char* text, EpdFontFamily::Style style,
                    BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO) const {
     return getTextAdvanceX(font, text, style);
