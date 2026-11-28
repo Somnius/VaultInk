@@ -1654,13 +1654,16 @@ std::vector<size_t> ParsedText::computeTotalFitLineBreaks(const GfxRenderer& ren
   constexpr float CONSECUTIVE_DEMERITS = 100.0f;  // more for each further hyphenated line in a row
   constexpr float LOOSE_DEMERITS = 400.0f;        // more for a line whose gaps each grow by more than a space
   constexpr float ORPHAN_DEMERITS = 400.0f;       // the last line is only the end of a hyphenated word
-  // Gaps that each grow by ten spaces cost this much. Past it a line's cost grows in step with its stretch, not
-  // with the square, so the sums stay in a float's range. It must keep growing: a cost that stopped here made a
+  // Gaps that each grow by ten spaces cost this much. Past it a line's cost grows in a straight line with the
+  // slope the square has there (BADNESS_SLOPE), so the cost stays convex (two evenly loose lines never cost more
+  // than one looser and one tighter) and the sums stay in a float's range; a sum past 2^24 rounds by a few units,
+  // far below any demerit. It must keep growing: a cost that stopped here made a
   // line whose one gap spans the page (a short word and half a word) as cheap as a line whose gaps each grew by
   // ten spaces, and the search then gathered the stretch of several such lines into one (a Greek list item on the
   // X4 Pro, test JustifiedGap.GreekListItemWithRealAdvances).
   constexpr float MAX_BADNESS = 40000.0f;
   constexpr float RATIO_AT_MAX = 20.0f;          // 100 * 20 * 20 = MAX_BADNESS
+  constexpr float BADNESS_SLOPE = 4000.0f;       // d(100 * r * r)/dr at r = RATIO_AT_MAX
   constexpr float LAST_LINE_DEMERITS = 1000.0f;  // the last line, by the part of the page width it fills
   const float unreached = std::numeric_limits<float>::infinity();
 
@@ -1871,7 +1874,8 @@ std::vector<size_t> ParsedText::computeTotalFitLineBreaks(const GfxRenderer& ren
         if (toWord > firstWhole) letterSlots += static_cast<int>(sums[toWord].letters - sums[firstWhole].letters);
         const int letterRoom = letterCap * letterSlots;
         const float ratio = static_cast<float>(spare) / static_cast<float>(gaps * halfSpace + letterRoom);
-        demerits += ratio <= RATIO_AT_MAX ? 100.0f * ratio * ratio : MAX_BADNESS * ratio / RATIO_AT_MAX;
+        demerits +=
+            ratio <= RATIO_AT_MAX ? 100.0f * ratio * ratio : MAX_BADNESS + BADNESS_SLOPE * (ratio - RATIO_AT_MAX);
         if (spare - letterRoom > gaps * space) demerits += LOOSE_DEMERITS;
       }
 
