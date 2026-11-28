@@ -2116,3 +2116,102 @@ TEST(JustifiedGap, PathTokenAfterAHyphenatableWord) {
   EXPECT_LT(widestTotal, widestGreedy);
   EXPECT_EQ(used, 66);
 }
+
+// A Greek list item seen on an X4 Pro (justified, hyphenation on): the total-fit breaker left a line holding only
+// "του" and "χαρα-", one gap across the whole line. Laid out here with the advances of the built-in Noto Sans 12
+// (lib/EpdFont/builtinFonts/notosans_12_regular.h, in 1/16 px), not the fixed-width fixture glyphs.
+namespace {
+const std::map<uint32_t, int> kNotoSans12Advances{
+    {0x20, 104},  {0x28, 120},  {0x29, 120},  {0x2C, 107},  {0x2D, 129},  {0x2E, 107},  {0x2F, 149},  {0x30, 234},
+    {0x31, 176},  {0x32, 222},  {0x36, 229},  {0x37, 204},  {0x3C, 229},  {0x3D, 229},  {0x3E, 229},  {0x42, 260},
+    {0x43, 253},  {0x4D, 363},  {0x4E, 304},  {0x53, 220},  {0x56, 240},  {0x61, 224},  {0x65, 226},  {0x67, 246},
+    {0x68, 247},  {0x69, 103},  {0x6B, 214},  {0x6C, 103},  {0x6E, 247},  {0x6F, 242},  {0x70, 246},  {0x72, 165},
+    {0x73, 192},  {0x74, 144},  {0x79, 204},  {0x39A, 248}, {0x3A3, 229}, {0x3A4, 222}, {0x3AE, 243}, {0x3AF, 133},
+    {0x3B1, 249}, {0x3B4, 235}, {0x3B5, 188}, {0x3B7, 243}, {0x3B9, 133}, {0x3BA, 214}, {0x3BB, 208}, {0x3BC, 250},
+    {0x3BD, 206}, {0x3BF, 242}, {0x3C0, 261}, {0x3C1, 240}, {0x3C2, 195}, {0x3C3, 246}, {0x3C4, 196}, {0x3C5, 239},
+    {0x3C7, 238}, {0x3C9, 320}, {0x3CC, 242}, {0x3CD, 239}, {0x2022, 150}};
+
+const std::vector<const char*> kGreekListItem{"\xe2\x80\xa2",
+                                              "Τα",
+                                              "sessions",
+                                              "μπαίνουν",
+                                              "στο",
+                                              "Sessions/",
+                                              "του",
+                                              "χαρακτήρα",
+                                              "(π.χ.",
+                                              "VtM-Serkan/Sessions/),",
+                                              "με",
+                                              "όνομα",
+                                              "<Σύστημα>-<Κωδικός",
+                                              "χρονικού>-<ημερομηνία>",
+                                              "-",
+                                              "<τίτλος>,",
+                                              "π.χ.",
+                                              "VtM-CBN-2026-10-17",
+                                              "-",
+                                              "...",
+                                              "(CBN",
+                                              "=",
+                                              "Constantinople",
+                                              "By",
+                                              "Night)."};
+
+struct RealLine {
+  std::vector<std::string> words;
+  int widestGap = 0;  // px, between two words of the line as drawn
+};
+
+std::vector<RealLine> layoutReal(const std::vector<const char*>& words, const uint16_t width, const int space) {
+  GfxRenderer renderer;
+  renderer.spaceAdvance = space;
+  renderer.advancesFP = kNotoSans12Advances;
+  BlockStyle style;
+  style.alignment = CssTextAlign::Justify;
+  ParsedText text(true, false, style, 0);
+  for (const char* word : words) text.addWord(word, EpdFontFamily::REGULAR);
+  std::vector<RealLine> lines;
+  text.layoutAndExtractLines(renderer, 0, width, [&](std::unique_ptr<TextBlock> block, auto) {
+    auto& line = lines.emplace_back();
+    for (uint16_t i = 0; i < block->wordCount(); ++i) {
+      line.words.emplace_back(block->wordText(i));
+      if (i > 0) {
+        const int end =
+            block->wordXpos(i - 1) + renderer.getTextAdvanceX(0, block->wordText(i - 1), EpdFontFamily::REGULAR);
+        line.widestGap = std::max(line.widestGap, block->wordXpos(i) - end);
+      }
+    }
+  });
+  return lines;
+}
+}  // namespace
+
+TEST(JustifiedGap, GreekListItemWithRealAdvances) {
+  Engine engine(Config{});
+  Hyphenator::setPreferredLanguage("el");
+  const auto widestOf = [](const std::vector<RealLine>& lines) {
+    int widest = 0;
+    for (size_t i = 0; i + 1 < lines.size(); ++i) widest = std::max(widest, lines[i].widestGap);
+    return widest;
+  };
+  // The long tokens leave loose lines whatever the breaker does (line by line: up to 84 px). Before the fix the
+  // total-fit breaker gathered them into one line, "του χαρα-" at 467 px, with a gap of 356 px (359 px at worst
+  // over these widths). Measured after it: 89 px at worst, never more than 11 px over line by line.
+  int widestTotal = 0;
+  for (const int space : {6, 7}) {  // the Noto Sans 12 space is 6.5 px
+    for (uint16_t width = 430; width <= 470; ++width) {
+      ParsedText::totalFitHyphenation = false;
+      const int greedy = widestOf(layoutReal(kGreekListItem, width, space));
+      ParsedText::totalFitHyphenation = true;
+      const auto lines = layoutReal(kGreekListItem, width, space);
+      const int total = widestOf(lines);
+      widestTotal = std::max(widestTotal, total);
+      EXPECT_LE(total, greedy + 16) << "space " << space << " width " << width;
+      for (size_t i = 0; i + 1 < lines.size(); ++i) {
+        EXPECT_GT(lines[i].words.size(), 2u) << "space " << space << " width " << width << " line " << i;
+      }
+    }
+  }
+  std::cout << "[ JUSTIFIED GAP ] Greek list item, real advances: widest total-fit gap " << widestTotal << " px\n";
+  EXPECT_LE(widestTotal, 100);
+}

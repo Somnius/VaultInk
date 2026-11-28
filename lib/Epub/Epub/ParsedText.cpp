@@ -1654,9 +1654,13 @@ std::vector<size_t> ParsedText::computeTotalFitLineBreaks(const GfxRenderer& ren
   constexpr float CONSECUTIVE_DEMERITS = 100.0f;  // more for each further hyphenated line in a row
   constexpr float LOOSE_DEMERITS = 400.0f;        // more for a line whose gaps each grow by more than a space
   constexpr float ORPHAN_DEMERITS = 400.0f;       // the last line is only the end of a hyphenated word
-  // The most a line's gaps cost: gaps that each grow by ten spaces. Past that every line is as bad, and a float
-  // keeps the sum of a paragraph exact to a whole number up to 16.7 million: 400 lines at this cost.
+  // Gaps that each grow by ten spaces cost this much. Past it a line's cost grows in step with its stretch, not
+  // with the square, so the sums stay in a float's range. It must keep growing: a cost that stopped here made a
+  // line whose one gap spans the page (a short word and half a word) as cheap as a line whose gaps each grew by
+  // ten spaces, and the search then gathered the stretch of several such lines into one (a Greek list item on the
+  // X4 Pro, test JustifiedGap.GreekListItemWithRealAdvances).
   constexpr float MAX_BADNESS = 40000.0f;
+  constexpr float RATIO_AT_MAX = 20.0f;          // 100 * 20 * 20 = MAX_BADNESS
   constexpr float LAST_LINE_DEMERITS = 1000.0f;  // the last line, by the part of the page width it fills
   const float unreached = std::numeric_limits<float>::infinity();
 
@@ -1850,7 +1854,7 @@ std::vector<size_t> ParsedText::computeTotalFitLineBreaks(const GfxRenderer& ren
       }
 
       // The line's cost: 100 for gaps that each stretch by half a space or shrink all the way, growing with the
-      // square (up to MAX_BADNESS), so the sum is lowest when the lines are evenly loose.
+      // square (then in step, past MAX_BADNESS), so the sum is lowest when the lines are evenly loose.
       float demerits = toHyphen ? HYPHEN_DEMERITS : 0.0f;
       const int spare = target - width;
       if (lastLine) {
@@ -1867,7 +1871,7 @@ std::vector<size_t> ParsedText::computeTotalFitLineBreaks(const GfxRenderer& ren
         if (toWord > firstWhole) letterSlots += static_cast<int>(sums[toWord].letters - sums[firstWhole].letters);
         const int letterRoom = letterCap * letterSlots;
         const float ratio = static_cast<float>(spare) / static_cast<float>(gaps * halfSpace + letterRoom);
-        demerits += std::min(100.0f * ratio * ratio, MAX_BADNESS);
+        demerits += ratio <= RATIO_AT_MAX ? 100.0f * ratio * ratio : MAX_BADNESS * ratio / RATIO_AT_MAX;
         if (spare - letterRoom > gaps * space) demerits += LOOSE_DEMERITS;
       }
 
