@@ -2,6 +2,14 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.79.3 (2026-11-29)
+
+Pictures in gray, for every device.
+
+Checked on my X4 Pro (2026-11-29):
+
+- **PNG pictures show their grays.** The picture viewer drew PNGs in black and white only, so a dark picture (a portrait in my vault) lost its face and came out almost all black. PNGs now get the same gray passes JPEGs always had. They take a bit longer to open.
+
 ## 0.79.2 (2026-11-29)
 
 Fewer big gaps in justified text, for every device.
