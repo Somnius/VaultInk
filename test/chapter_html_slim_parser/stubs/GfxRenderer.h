@@ -85,19 +85,29 @@ class GfxRenderer {
   mutable size_t coldMeasurements = 0;
   mutable std::set<std::tuple<int, uint8_t, uint32_t>> preparedAdvances;
   int glyphAdvance = 8;  // a test may widen the fixture glyphs
+  // Real glyph advances a test may give (codepoint -> advance in 1/16 px, as the font headers store them); the
+  // sum of a run is rounded once. Codepoints without an entry keep glyphAdvance.
+  std::map<uint32_t, int> advancesFP;
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO,
                       TextMeasureMode = TextMeasureMode::Layout) const {
     int width = 0;
+    int widthFP = 0;
     uint32_t previous = 0;
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
       if (utf8IsCombiningMark(cp)) continue;
       const uint32_t measured = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
       if (sdFont && !preparedAdvances.count({fontId, static_cast<uint8_t>(style) & 3, measured})) ++coldMeasurements;
-      width += glyphAdvance + trackingBetween(previous, cp, tracking);
+      if (!advancesFP.empty()) {
+        const auto found = advancesFP.find(measured);
+        widthFP += found == advancesFP.end() ? glyphAdvance << 4 : found->second;
+        width += trackingBetween(previous, cp, tracking);
+      } else {
+        width += glyphAdvance + trackingBetween(previous, cp, tracking);
+      }
       previous = cp;
     }
-    return width;
+    return width + ((widthFP + 8) >> 4);
   }
   int getKerning(int, uint32_t left, uint32_t right, EpdFontFamily::Style, int8_t tracking = 0) const {
     return trackingBetween(left, right, tracking);
