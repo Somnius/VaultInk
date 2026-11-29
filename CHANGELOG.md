@@ -2,6 +2,19 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.79.2 (2026-11-29)
+
+Fewer big gaps in justified text, for every device.
+
+Checked on my X4 Pro (2026-11-29):
+
+- **No more one-word lines stretched across the page.** Past a certain looseness every line used to count as equally bad, so a paragraph with words that can't be broken (like `VtM-Serkan/Sessions/),`) could end up with one line holding a single word and a huge gap. Now a looser line always counts as worse, and the space is shared by a few lines. A paragraph still never takes more lines than before.
+- Books and notes are laid out again the first time you open them after this update.
+
+Tested on a computer only:
+
+- The X3 and X4 build has the same fix; it has not run on either reader yet.
+
 ## 0.79.1 (2026-11-28)
 
 Fixes for reading a vault, for every device.
