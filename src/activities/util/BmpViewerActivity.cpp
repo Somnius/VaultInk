@@ -130,11 +130,9 @@ bool BmpViewerActivity::renderImage() {
     return true;
   };
 
+  // PNGs take the gray passes too: with the black-and-white pass alone, every level below white was drawn black,
+  // so a dark picture lost all its midtones.
   if (!drawImage()) return false;
-  if (!jpeg) {
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-    return true;
-  }
 
   const bool absolute = renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
   if (absolute && !renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute)) return false;
