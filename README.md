@@ -40,7 +40,7 @@ and follow their links. Later on you'll be able to edit and sync them too.
 It's free and open source (my code is MIT; the firmware binaries are GPL-3.0-or-later, see [License](#license)). It is not affiliated with Obsidian, Xteink or CrossPoint.
 
 > [!WARNING]
-> **Still early.** VaultInk is at 0.79.1. Releases from 0.8.2 on have been tested on a real X4 Pro by one
+> **Still early.** VaultInk is at 0.79.2. Releases from 0.8.2 on have been tested on a real X4 Pro by one
 > tester (kos25k, UC8279 screen); the bugs he found are fixed and listed in the release notes. Much of the
 > newest work has been checked on his device up to 0.66.0 (the status bar page number, Hide Status Bar, search,
 > the Library and the battery page among them). Some of it has only run in the simulator so far: MOBI and AZW
@@ -91,6 +91,10 @@ MOBI and AZW books, the status bar options with the book page number, and Advanc
 
 More screenshots are in the sections below and in [docs/](docs/).
 
+## New in 0.79.2: fewer big gaps in justified text
+
+A list item in my vault had one line with a single word stretched across the whole width. Paths like `VtM-Serkan/Sessions/),` can't be broken, so some line has to stay loose, and the line breaker saw every line past a certain looseness as equally bad. Now a looser line always counts as worse, so the space is shared by a few lines instead of one huge hole. Books and notes are laid out again the first time you open them after the update.
+
 ## New in 0.79.1: fixes for reading a vault
 
 I found a few things while reading my own vault on the X4 Pro, and this fixes them:
@@ -100,7 +104,7 @@ I found a few things while reading my own vault on the X4 Pro, and this fixes th
 - Home inside a note took me to the device's home screen. Now it opens the vault's home note: the one set in the Homepage plugin, or else Home.md or index.md at the top of the vault. If there's none, it opens the vault's folder. Back takes you to the note you were on.
 - Continue Reading on the home screen never brought me back to a note. Now, with the VaultInk home layout, the card shows the note you read last (if you read it after any book) and opens it on the same page. The Books list stays books only.
 
-All of this is tested on a computer only, not on a reader yet.
+I checked all four on my X4 Pro.
 
 ## New in 0.79.0: the X3 and X4
 
