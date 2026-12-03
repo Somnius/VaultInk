@@ -138,6 +138,7 @@ add_subdirectory(glyph_bitmap)
 
 add_subdirectory(clipping_store)
 add_subdirectory(reader_session)
+add_subdirectory(font_manifest_reader)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
