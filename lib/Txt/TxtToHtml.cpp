@@ -9,11 +9,65 @@
 #include <algorithm>
 #include <cstring>
 
+namespace {
+// The output is declared UTF-8 and expat stops at the first byte that is not valid UTF-8 or not an XML character,
+// so a multi-byte sequence is only copied once it is complete and valid; anything else becomes U+FFFD. A sequence
+// may span reads. Bytes below 0x80 are left to the caller.
+struct Utf8Repair {
+  static constexpr std::string_view REPLACEMENT = "\xEF\xBF\xBD";
+  uint8_t seq[4] = {};
+  size_t len = 0;
+  size_t need = 0;
+  uint32_t cp = 0;
+
+  // With a sequence open: takes a continuation byte (true), or ends the sequence as broken and returns false so the
+  // caller handles `b` on its own.
+  template <class Write>
+  bool continueWith(const uint8_t b, Write&& write) {
+    if (need == 0) return false;
+    if ((b & 0xC0) != 0x80) {
+      write(REPLACEMENT);
+      len = need = 0;
+      return false;
+    }
+    seq[len++] = b;
+    cp = (cp << 6) | (b & 0x3F);
+    if (len == need) {
+      const uint32_t minimum = need == 2 ? 0x80 : need == 3 ? 0x800 : 0x10000;
+      const bool valid =
+          cp >= minimum && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) && cp != 0xFFFE && cp != 0xFFFF;
+      write(valid ? std::string_view(reinterpret_cast<const char*>(seq), len) : REPLACEMENT);
+      len = need = 0;
+    }
+    return true;
+  }
+
+  // A byte of 0x80 or more with no sequence open.
+  template <class Write>
+  void start(const uint8_t b, Write&& write) {
+    if (b < 0xC2 || b > 0xF4) {
+      write(REPLACEMENT);
+      return;
+    }
+    seq[0] = b;
+    len = 1;
+    need = b <= 0xDF ? 2 : b <= 0xEF ? 3 : 4;
+    cp = b & (b <= 0xDF ? 0x1F : b <= 0xEF ? 0x0F : 0x07);
+  }
+
+  template <class Write>
+  void finish(Write&& write) {
+    if (need > 0) write(REPLACEMENT);
+    len = need = 0;
+  }
+};
+}  // namespace
+
 const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
   if (FsHelpers::hasMobiExtension(filename)) return mobi::CACHE_VERSION_TAG;
-  if (isPdfText(filename)) return "<!-- TXT_CACHE_VERSION: 2 -->";  // the Style setting: Txt::syncPdfStyle
-  if (!FsHelpers::hasMarkdownExtension(filename)) return "<!-- TXT_CACHE_VERSION: 1 -->";
-  return taskBoxes ? "<!-- MD_CACHE_VERSION: 9 boxes -->" : "<!-- MD_CACHE_VERSION: 9 -->";
+  if (isPdfText(filename)) return "<!-- TXT_CACHE_VERSION: 3 -->";  // the Style setting: Txt::syncPdfStyle
+  if (!FsHelpers::hasMarkdownExtension(filename)) return "<!-- TXT_CACHE_VERSION: 2 -->";  // 2: invalid UTF-8 repaired
+  return taskBoxes ? "<!-- MD_CACHE_VERSION: 10 boxes -->" : "<!-- MD_CACHE_VERSION: 10 -->";
 }
 
 bool TxtToHtml::isPdfText(const std::string_view filename) {
@@ -48,7 +102,8 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   }
 
   if (FsHelpers::hasMarkdownExtension(filename)) {
-    return streamMarkdown(filename, readerCtx, readFn, inBuf.get(), IN_BUF_SIZE, out, images, notes);
+    return streamMarkdown(filename, readerCtx, readFn, inBuf.get(), IN_BUF_SIZE, outBuf.get(), OUT_BUF_SIZE, out,
+                          images, notes);
   }
 
   size_t outPos = 0;
@@ -84,6 +139,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   bool atLineStart = true;
   size_t pendingSpaces = 0;
   int bytesRead = 0;
+  Utf8Repair utf8;
 
   // A PDF's text carries style marks (lib/Pdf/PdfText.cpp): 1 + digit opens a heading, 4 closes it, 2 and 3 switch bold
   // and italic. Styled makes them tags, plain drops them.
@@ -123,6 +179,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
 
     for (int i = startIdx; i < bytesRead; i++) {
       uint8_t b = inBuf[i];
+      if (utf8.continueWith(b, writeStr)) continue;
       if (b == '\r') continue;
 
       if (marks) {
@@ -193,11 +250,14 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
         TxtToHtml::streamEscapedHtml(writeStr, std::string_view(&special, 1));
       } else if (b < 0x20 && b != '\t') {
         writeByte(' ');
-      } else {
+      } else if (b < 0x80) {
         writeByte(b);
+      } else {
+        utf8.start(b, writeStr);
       }
     }
   }
+  utf8.finish(writeStr);
 
   if (bytesRead < 0) {
     LOG_ERR("TXT", "Read error while streaming TXT/MD: %.*s", static_cast<int>(filename.size()), filename.data());
@@ -237,8 +297,8 @@ bool TxtToHtml::stream(std::string_view filename, std::string_view content, Prin
 // v2 of the .md cache: Obsidian Markdown rendered by lib/Vault instead of shown as plain text.
 bool TxtToHtml::streamMarkdown(std::string_view filename, void* readerCtx,
                                int (*readFn)(void* ctx, uint8_t* buf, size_t size), uint8_t* inBuf,
-                               const size_t inBufSize, Print& out, const MarkdownToHtml::ImageResolver* images,
-                               const MarkdownToHtml::NoteLoader* notes) {
+                               const size_t inBufSize, uint8_t* outBuf, const size_t outBufSize, Print& out,
+                               const MarkdownToHtml::ImageResolver* images, const MarkdownToHtml::NoteLoader* notes) {
   struct PrintSink final : MarkdownToHtml::Sink {
     Print& out;
     bool ok = true;
@@ -256,12 +316,36 @@ bool TxtToHtml::streamMarkdown(std::string_view filename, void* readerCtx,
   converter.begin(FsHelpers::getFileNameWithoutExtension(filename), cacheVersionTag(filename));
   bool first = true;
   int bytesRead = 0;
+  // The text is repaired to valid UTF-8 (see Utf8Repair) in outBuf before the converter sees it.
+  Utf8Repair utf8;
+  size_t outPos = 0;
+  const auto flush = [&] {
+    if (outPos > 0) converter.feed(std::string_view(reinterpret_cast<const char*>(outBuf), outPos));
+    outPos = 0;
+  };
+  const auto write = [&](const std::string_view text) {
+    if (outPos + text.size() > outBufSize) flush();
+    memcpy(outBuf + outPos, text.data(), text.size());
+    outPos += text.size();
+  };
   while ((bytesRead = readFn(readerCtx, inBuf, inBufSize)) > 0) {
     std::string_view chunk(reinterpret_cast<const char*>(inBuf), static_cast<size_t>(bytesRead));
     if (first && chunk.size() >= 3 && chunk.compare(0, 3, "\xEF\xBB\xBF") == 0) chunk.remove_prefix(3);
     first = false;
-    converter.feed(chunk);
+    for (const char c : chunk) {
+      const auto b = static_cast<uint8_t>(c);
+      if (utf8.continueWith(b, write)) continue;
+      if (b < 0x80) {
+        if (outPos == outBufSize) flush();
+        outBuf[outPos++] = b;
+      } else {
+        utf8.start(b, write);
+      }
+    }
+    flush();
   }
+  utf8.finish(write);
+  flush();
   if (bytesRead < 0) {
     LOG_ERR("TXT", "Read error while streaming MD: %.*s", static_cast<int>(filename.size()), filename.data());
     return false;

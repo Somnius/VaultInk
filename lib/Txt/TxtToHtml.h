@@ -44,8 +44,8 @@ class TxtToHtml {
  private:
   static bool streamMarkdown(std::string_view filename, void* readerCtx,
                              int (*readFn)(void* ctx, uint8_t* buf, size_t size), uint8_t* inBuf, size_t inBufSize,
-                             Print& out, const MarkdownToHtml::ImageResolver* images,
-                             const MarkdownToHtml::NoteLoader* notes);
+                             uint8_t* outBuf, size_t outBufSize, Print& out,
+                             const MarkdownToHtml::ImageResolver* images, const MarkdownToHtml::NoteLoader* notes);
 
  public:
   static size_t escapedHtmlSize(std::string_view text);
