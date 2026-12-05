@@ -150,7 +150,7 @@ class Dictionary {
   // ".dict.dz", leaving ~137 chars for folder + stem — far beyond any real
   // dictionary. open() rejects anything that would not fit, so the hot path
   // cannot fail on length. Kept under the 256-byte stack-local guideline.
-  static constexpr size_t PATH_BUF_BYTES = 160;
+  static constexpr size_t PATH_BUF_BYTES = 256;  // a 128-byte folder name (#4507) plus the stem and suffix
 
   // Length of the longest suffix appended to basePath (".dict.dz"); used for
   // the open()-time length check.

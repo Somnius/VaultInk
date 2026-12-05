@@ -164,3 +164,13 @@ TEST(TxtToHtmlTest, RepairsMarkdownEncodingToo) {
 }
 
 }  // namespace
+
+// An embedded note is fed to the converter outside stream(), so it is repaired on its own (review of #4643).
+TEST(TxtToHtmlTest, RepairUtf8MendsTextOutsideStream) {
+  std::string text = "Ok \xCE\xB1 \xE1 end \xF0\x9F";  // valid Greek alpha, a CP1253 byte, a cut 4-byte sequence
+  TxtToHtml::repairUtf8(text);
+  EXPECT_EQ(text, "Ok \xCE\xB1 \xEF\xBF\xBD end \xEF\xBF\xBD");
+  std::string clean = "plain \xCE\xB2\xCE\xB3";
+  TxtToHtml::repairUtf8(clean);
+  EXPECT_EQ(clean, "plain \xCE\xB2\xCE\xB3");
+}

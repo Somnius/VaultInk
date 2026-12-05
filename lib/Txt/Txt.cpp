@@ -158,6 +158,7 @@ bool Txt::streamTxtToHtml(const std::string& filepath, Print& out, const std::st
       got = keep;
     }
     text.resize(got);
+    TxtToHtml::repairUtf8(text);  // the host note's own text is repaired in stream(); an embed must not stop expat
     return true;
   };
   const bool ok = TxtToHtml::stream(

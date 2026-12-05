@@ -70,6 +70,24 @@ const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
   return taskBoxes ? "<!-- MD_CACHE_VERSION: 10 boxes -->" : "<!-- MD_CACHE_VERSION: 10 -->";
 }
 
+void TxtToHtml::repairUtf8(std::string& text) {
+  std::string out;
+  out.reserve(text.size());
+  Utf8Repair utf8;
+  const auto write = [&out](const std::string_view bytes) { out.append(bytes.data(), bytes.size()); };
+  for (const char c : text) {
+    const auto b = static_cast<uint8_t>(c);
+    if (utf8.continueWith(b, write)) continue;
+    if (b < 0x80) {
+      out += c;
+    } else {
+      utf8.start(b, write);
+    }
+  }
+  utf8.finish(write);
+  text.swap(out);
+}
+
 bool TxtToHtml::isPdfText(const std::string_view filename) {
   constexpr std::string_view FOLDER = "/.vaultink/pdf/";
   return filename.size() > FOLDER.size() && filename.compare(0, FOLDER.size(), FOLDER) == 0 &&

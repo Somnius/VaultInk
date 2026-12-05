@@ -3461,7 +3461,7 @@ EpubReaderActivity::SearchBar EpubReaderActivity::searchBarLayout() const {
   // As tall as the strip the page leaves for the status bar, so the bar covers no text line.
   int marginTop = 0, marginRight = 0, marginBottom = 0, marginLeft = 0;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  const int reserved = marginBottom + std::max<int>(SETTINGS.screenMargin, UITheme::getInstance().getStatusBarHeight());
+  const int reserved = marginBottom + SETTINGS.screenMargin + UITheme::getInstance().getStatusBarHeight();  // #4444
   bar.height = std::max(30, reserved);
   bar.top = renderer.getScreenHeight() - bar.height;
   bar.button = bar.height + 16;

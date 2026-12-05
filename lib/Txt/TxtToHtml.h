@@ -40,6 +40,9 @@ class TxtToHtml {
   // The placeholder line for Obsidian Bases / Dataview blocks, in the UI language (src fills it from I18n).
   static void setQueryLabel(MarkdownToHtml::QueryLabel label) { queryLabel = std::move(label); }
   static bool isPdfText(std::string_view filename);
+  // `text` with every invalid UTF-8 sequence replaced by U+FFFD, as stream() does: for text fed to the converter
+  // some other way, such as an embedded note.
+  static void repairUtf8(std::string& text);
 
  private:
   static bool streamMarkdown(std::string_view filename, void* readerCtx,
