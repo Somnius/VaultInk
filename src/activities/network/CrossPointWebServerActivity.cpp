@@ -311,6 +311,25 @@ void CrossPointWebServerActivity::startWebServer() {
     LOG_DBG("WEBACT", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
   }
 
+  // The server's route table, WebDAV handler and WebSocket server are allocated by library code that aborts
+  // (no exceptions here) when memory runs out: on an X3 that rebooted the reader mid-start. Refuse up front
+  // instead. From an X3 log: begin() used about 3 KB for the server and 6.6 KB for the routes, then the
+  // WebSocket server failed with 2.2 KB left. The gate is that ~12 KB plus headroom for the WebSocket server
+  // and the first requests; the headroom is an estimate, not measured.
+  constexpr uint32_t MIN_FREE_HEAP = 24 * 1024;
+  constexpr uint32_t MIN_LARGEST_BLOCK = 8 * 1024;
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t largestBlock = ESP.getMaxAllocHeap();
+  if (freeHeap < MIN_FREE_HEAP || largestBlock < MIN_LARGEST_BLOCK) {
+    LOG_ERR("WEBACT", "Not enough memory for the web server: free=%u largest=%u (needs %u/%u)",
+            static_cast<unsigned>(freeHeap), static_cast<unsigned>(largestBlock), static_cast<unsigned>(MIN_FREE_HEAP),
+            static_cast<unsigned>(MIN_LARGEST_BLOCK));
+    GUI.drawPopup(renderer, tr(STR_MEMORY_ERROR));
+    delay(2000);
+    onGoHome();
+    return;
+  }
+
   // Create the web server instance
   webServer.reset(new CrossPointWebServer());
   // An upload holds loop() inside handleClient(), so input is sampled on each received chunk instead. On a slow
