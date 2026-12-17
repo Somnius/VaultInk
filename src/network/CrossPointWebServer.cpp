@@ -26,8 +26,13 @@
 #include <esp_efuse.h>
 #include <esp_efuse_table.h>
 #include <fcntl.h>
-#include <lwip/sockets.h>
 #include <unistd.h>
+#ifdef SIMULATOR  // the host's own sockets; the simulator has no lwIP
+#include <netinet/in.h>
+#include <sys/socket.h>
+#else
+#include <lwip/sockets.h>
+#endif
 #include <wolfssl/wolfcrypt/aes.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
@@ -125,6 +130,9 @@ String wsLastCompleteName;
 size_t wsLastCompleteSize = 0;
 unsigned long wsLastCompleteAt = 0;
 // millis() of each client's last event, 0 for a free slot.
+#ifndef WEBSOCKETS_SERVER_CLIENT_MAX  // the simulator's flags don't take [base]
+#define WEBSOCKETS_SERVER_CLIENT_MAX 2
+#endif
 uint32_t wsLastActivity[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
 
 // A client that vanishes mid-upload (phone asleep, Wi-Fi lost) would keep its
@@ -135,6 +143,9 @@ uint32_t wsLastActivity[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
 // it uploads.
 constexpr uint32_t WS_IDLE_TIMEOUT_MS = 120000;
 
+#ifdef SIMULATOR  // its WebSocketsServer can't report or drop one client
+void closeIdleWsClients(WebSocketsServer&) {}
+#else
 void closeIdleWsClients(WebSocketsServer& ws) {
   const uint32_t now = millis();
   for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++) {
@@ -148,6 +159,7 @@ void closeIdleWsClients(WebSocketsServer& ws) {
     }
   }
 }
+#endif
 
 String normalizeWebPath(const String& inputPath) {
   if (inputPath.isEmpty() || inputPath == "/") {
@@ -520,7 +532,8 @@ void CrossPointWebServer::answerDiscovery() const {
   if (len <= 0) return;
   buffer[len] = '\0';
   if (strcmp(buffer, "hello") != 0) return;
-  const char* hostname = WiFi.getHostname();
+  const String hostnameString(WiFi.getHostname());  // a String in the simulator, so keep it alive here
+  const char* hostname = hostnameString.c_str();
   char message[96];
   const int messageLen = snprintf(message, sizeof(message), "crosspoint (on %s);%u",
                                   hostname && hostname[0] ? hostname : "crosspoint", static_cast<unsigned>(wsPort));
