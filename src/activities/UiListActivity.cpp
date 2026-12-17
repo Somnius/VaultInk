@@ -194,19 +194,11 @@ void UiListActivity::navigateButtons() {
       [this] { moveSelectionTo(ButtonNavigator::nextIndex(activeNav().selected, listCount())); });
   buttonNavigator.onPreviousPress(
       [this] { moveSelectionTo(ButtonNavigator::previousIndex(activeNav().selected, listCount())); });
-  // Page by the rows the last build actually drew (pageRows), not the
-  // fixed-height visibleRows estimate: with wrapped labels the estimate
-  // overshoots and rows between pages would never be shown. The measurement
-  // can be one build old while a refresh is in flight; the next layout's
-  // feedback corrects the viewport.
-  buttonNavigator.onNextContinuous([this] {
-    const auto& n = activeNav();
-    moveSelectionTo(ButtonNavigator::nextPageIndex(n.selected, listCount(), n.inputPageRows()));
-  });
-  buttonNavigator.onPreviousContinuous([this] {
-    const auto& n = activeNav();
-    moveSelectionTo(ButtonNavigator::previousPageIndex(n.selected, listCount(), n.inputPageRows()));
-  });
+  // A held button steps one row per repeat (every 500 ms), like a press (kos25k #35); it used to jump a page.
+  buttonNavigator.onNextContinuous(
+      [this] { moveSelectionTo(ButtonNavigator::nextIndex(activeNav().selected, listCount())); });
+  buttonNavigator.onPreviousContinuous(
+      [this] { moveSelectionTo(ButtonNavigator::previousIndex(activeNav().selected, listCount())); });
 }
 
 void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, const int selectionOffset) {

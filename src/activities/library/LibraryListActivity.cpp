@@ -627,6 +627,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
 
 void LibraryListActivity::openSearch() {
   app.clearTapFlash();
+  filterFocused = false;
   // Search covers the whole library: from Favourites it lands on the Title tab.
   if (favouritesTab() || folderTab()) selectTab(TITLE_TAB, false);
   // No key filtering here on purpose. Greying out the letters that lead nowhere
@@ -674,6 +675,7 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   closeSwipeDelete();
 #endif
   if (index < 0 || index >= TAB_SLOTS) return;
+  filterFocused = false;
   // Favourites have one order (newest first): no direction to toggle, and no grouping.
   if (index == FAVOURITES_TAB) {
     if (groupsCollapsed) restoreExpandedList();
@@ -1071,6 +1073,7 @@ void LibraryListActivity::sortFilteredByPercent() {
 void LibraryListActivity::sortActionTrampoline(const fui::ActionEvent& event, void* user) {
   auto& self = *static_cast<LibraryListActivity*>(user);
   self.app.clearTapFlash();
+  self.filterFocused = false;  // a tap elsewhere takes the button focus off All | Books only
   const uint8_t mode = static_cast<uint8_t>(std::clamp(static_cast<int>(event.value), 0, 2));
   if (mode == self.percentSort) return;
   self.percentSort = mode;
@@ -1126,7 +1129,10 @@ void LibraryListActivity::buildSortBar(UiScreen& screen) {
 // leave for home.
 void LibraryListActivity::handleBackAction() {
   auto& nav = activeNav();
-  if (!query.empty()) {
+  if (filterHasFocus()) {
+    filterFocused = false;
+    requestUpdate();
+  } else if (!query.empty()) {
     query.clear();
     applyFilter();
     applyAuthorFolders();
@@ -1152,6 +1158,7 @@ void LibraryListActivity::formatsActionTrampoline(const fui::ActionEvent&, void*
 
 void LibraryListActivity::openFormats() {
   app.clearTapFlash();
+  filterFocused = false;
   auto formats = makeUniqueNoThrow<LibraryFormatsActivity>(renderer, mappedInput);
   if (!formats) {
     LOG_ERR("LIB", "OOM: formats screen");
@@ -1184,23 +1191,27 @@ void LibraryListActivity::searchActionTrampoline(const fui::ActionEvent&, void* 
 // All | Books only, under the tabs (kos25k #15): Books only leaves the vault notes out of Recent,
 // Title and Author. Remembered in the settings.
 void LibraryListActivity::filterActionTrampoline(const fui::ActionEvent& event, void* user) {
-  auto& self = *static_cast<LibraryListActivity*>(user);
-  const uint8_t booksOnly = event.value != 0 ? 1 : 0;
-  self.app.clearTapFlash();
+  static_cast<LibraryListActivity*>(user)->setBooksOnly(event.value != 0 ? 1 : 0);
+}
+
+void LibraryListActivity::setBooksOnly(const uint8_t booksOnly) {
+  app.clearTapFlash();
   if (booksOnly == SETTINGS.libraryBooksOnly) return;
   SETTINGS.libraryBooksOnly = booksOnly;
   SETTINGS.saveToFile();
   {
-    RenderLock lock(self);
-    self.resolvePinned();
-    self.applyFilter();
-    self.applyAuthorFolders();
-    auto& nav = self.activeNav();
+    RenderLock lock(*this);
+    resolvePinned();
+    applyFilter();
+    applyAuthorFolders();
+    auto& nav = activeNav();
     nav.selected = 0;
     nav.top = 0;
   }
-  self.requestUpdate();
+  requestUpdate();
 }
+
+bool LibraryListActivity::filterBarShown() const { return !degraded && !favouritesTab() && !folderTab(); }
 
 void LibraryListActivity::buildFilterBar(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -1227,6 +1238,10 @@ void LibraryListActivity::buildFilterBar(UiScreen& screen) {
   styles.selected.foreground = fui::Paint::solid(fui::Color::Black);
   styles.selected.background = fui::Paint::dither(fui::Color::LightGray);
   styles.selected.radius = screen.theme().listRowRadius;
+  if (filterHasFocus()) {  // the same black pill as a focused tab strip
+    styles.selected.foreground = fui::Paint::solid(fui::Color::White);
+    styles.selected.background = fui::Paint::solid(fui::Color::Black);
+  }
   props.tabStyles = styles;
   const int16_t height = static_cast<int16_t>(renderer.getLineHeight(SMALL_FONT_ID) + 14);
   const fui::Rect row = screen.takeTop(height);
@@ -1325,7 +1340,9 @@ bool LibraryListActivity::handleButtons() {
   // ActivityManager::loop() before any activity runs, so it cannot land in
   // the freshly opened confirmation and select its default.
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
-    if (tabsFocused()) {
+    if (filterHasFocus()) {
+      // nothing on hold: the release that follows is swallowed
+    } else if (tabsFocused()) {
       if (!degraded) toggleSortDirection();
     } else if (favouritesTab()) {
       if (count > 0) showFavouriteOptions(selectedEntry());
@@ -1343,6 +1360,10 @@ bool LibraryListActivity::handleButtons() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (filterHasFocus()) {
+      setBooksOnly(SETTINGS.libraryBooksOnly != 0 ? 0 : 1);
+      return true;
+    }
     if (tabsFocused()) {
       stepTab(1);
       return true;
@@ -1356,39 +1377,60 @@ bool LibraryListActivity::handleButtons() {
 
 void LibraryListActivity::navigateButtons() {
   const int count = listCount();
+  if (!tabsFocused()) filterFocused = false;  // touch or a tab change moved focus off the strip
   if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
       mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
-    navigationStartedOnTabs = tabsFocused();
+    navigationStartedOnFilter = filterHasFocus();
+    navigationStartedOnTabs = tabsFocused() && !navigationStartedOnFilter;
   }
-  buttonNavigator.onNextPress([this, count] {
-    if (count > 0) moveRingTo(ringPos() == count ? 1 : ringPos() + 1);
-  });
+  // Rows, one per press and one per 500 ms repeat while held (kos25k #35). The filter bar sits between the
+  // tab strip and the rows: Next goes strip > filter > rows, Previous goes filter > strip.
+  auto next = [this, count] {
+    if (tabsFocused() && filterBarShown() && !filterFocused) {
+      filterFocused = true;
+      requestUpdate();
+      return;
+    }
+    const bool wasFocused = filterFocused;
+    filterFocused = false;
+    if (count > 0) {
+      moveRingTo(ringPos() == count ? 1 : ringPos() + 1);
+    } else if (wasFocused) {
+      requestUpdate();
+    }
+  };
+  buttonNavigator.onNextPress(next);
   buttonNavigator.onPreviousPress([this, count] {
+    if (filterHasFocus()) {
+      filterFocused = false;
+      requestUpdate();
+      return;
+    }
     if ((!navigationStartedOnTabs || degraded) && count > 0) {
       moveRingTo(ringPos() <= 1 ? count : ringPos() - 1);
     }
   });
   // Search is an activation: defer it so holding Previous can still step tabs.
   buttonNavigator.onPreviousRelease([this] {
-    if (navigationStartedOnTabs && tabsFocused() && !degraded) openSearch();
+    if (navigationStartedOnTabs && tabsFocused() && !filterHasFocus() && !degraded) openSearch();
   });
-  // A held button steps tabs while the strip has focus (the base behaviour
-  // Settings keeps) and page-jumps once the selection is down in the rows,
-  // where fast travel through a long shelf is what a hold means.
-  buttonNavigator.onNextContinuous([this, count] {
+  // A held button steps tabs while the strip has focus (the base behaviour Settings keeps) and steps rows
+  // once the selection is down in them.
+  buttonNavigator.onNextContinuous([this, count, next] {
     if (navigationStartedOnTabs) {
+      filterFocused = false;
       activeNav().selected = 0;
       stepTab(1);
-    } else if (count > 0) {
-      moveRingTo(ButtonNavigator::nextPageIndex(selectedEntry(), count, activeNav().pageRows()) + 1);
+    } else if (!navigationStartedOnFilter && !filterHasFocus() && count > 0) {
+      next();
     }
   });
   buttonNavigator.onPreviousContinuous([this, count] {
     if (navigationStartedOnTabs) {
       activeNav().selected = 0;
       stepTab(-1);
-    } else if (count > 0) {
-      moveRingTo(ButtonNavigator::previousPageIndex(selectedEntry(), count, activeNav().pageRows()) + 1);
+    } else if (!navigationStartedOnFilter && !filterHasFocus() && count > 0) {
+      moveRingTo(ringPos() <= 1 ? count : ringPos() - 1);
     }
   });
 }
@@ -1626,7 +1668,7 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
                   static_cast<int16_t>(bottomInset + metrics.buttonHintsHeight + readoutReserved), 0});
 
   if (!degraded) buildTabBar(screen);
-  if (!degraded && !favouritesTab() && !folderTab()) buildFilterBar(screen);
+  if (filterBarShown()) buildFilterBar(screen);
   if (!degraded && activeTabIndex == RECENT_TAB) buildSortBar(screen);
   if (bookRowCount() == 0) {
     const char* message = tr(STR_LIBRARY_NO_RESULTS);
@@ -1675,6 +1717,7 @@ const char* LibraryListActivity::headerTitle() const {
 void LibraryListActivity::drawHoldHelp() const {
   if (mappedInput.hasTouch() || groupsCollapsed) return;
   const char* help = nullptr;
+  if (filterHasFocus()) return;  // hold does nothing on All | Books only
   if (tabsFocused() && !degraded)
     help = tr(STR_LIBRARY_HOLD_SORT);
   else if (!tabsFocused() && listCount() > 0)
@@ -1710,10 +1753,10 @@ void LibraryListActivity::drawFooter() {
   drawPositionReadout();
   drawHoldHelp();
 
-  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty();
+  const bool backGoesHome = tabsFocused() && !filterHasFocus() && !groupsCollapsed && query.empty();
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
-  const bool canSearch = tabsFocused() && !degraded;
+  const bool canSearch = tabsFocused() && !filterHasFocus() && !degraded;
   const auto labels = mappedInput.mapLabels(backLabel, tabsFocused() ? tr(STR_TOGGLE) : confirmLabel,
                                             canSearch ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
