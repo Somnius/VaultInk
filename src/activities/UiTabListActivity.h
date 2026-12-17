@@ -47,6 +47,9 @@ class UiTabListActivity : public UiListActivity {
   freeink::ui::ListNav& activeNav() override;
   // Ring position of the active tab (0 = tab bar) for const contexts.
   int ringPos() const;
+  // Whether the strip draws as focused. A screen with another control in ring 0 (the Library's All | Books
+  // only) draws the strip unfocused while that control has the focus.
+  virtual bool tabStripFocused() const { return ringPos() == 0; }
   // ACTION_ROW lands as ring = row + 1, then activateIndex(row).
   void onRowAction(const freeink::ui::ActionEvent& event) override;
   // Press walks the ring; continuous hold steps the tab.

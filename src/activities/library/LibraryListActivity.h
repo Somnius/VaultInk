@@ -118,6 +118,7 @@ class LibraryListActivity final : public UiTabListActivity {
   // All | Books only takes button focus between the tab strip and the rows (kos25k #39: the X3 has no touch).
   // It is a step of ring 0, not a ring slot of its own, so the row indices stay as they are.
   bool filterHasFocus() const { return filterFocused && tabsFocused() && filterBarShown(); }
+  bool tabStripFocused() const override { return tabsFocused() && !filterHasFocus(); }
   std::string infoText;      // the info popup shows it
   unsigned long infoAt = 0;  // when to open the info popup (0 = none pending)
   void promptRemoveMissingFavourite(const std::string& path, const std::string& title);
