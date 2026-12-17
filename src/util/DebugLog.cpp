@@ -13,7 +13,13 @@ namespace debuglog {
 namespace {
 
 constexpr const char* DIR = "/debug";
-constexpr size_t BUFFER_BYTES = 32 * 1024;  // lines waiting for the next write (PSRAM)
+// Lines waiting for the next write. Two of these exist (buffer + spare). Boards without PSRAM (X3/X4, C3) get
+// small ones: 2 x 32 KB of internal RAM left Bluetooth, Wi-Fi and the web server without memory there.
+#ifdef BOARD_HAS_PSRAM
+constexpr size_t BUFFER_BYTES = 32 * 1024;
+#else
+constexpr size_t BUFFER_BYTES = 4 * 1024;
+#endif
 constexpr size_t FILE_BYTES = 256 * 1024;
 constexpr int FILES = 4;
 constexpr unsigned long FLUSH_MS = 5000;
@@ -28,9 +34,13 @@ bool flushing = false;
 bool active = false;  // the sink is installed
 
 void sink(const char* line) {
-  if (!buffer) return;
   const size_t len = strlen(line);
   portENTER_CRITICAL(&lock);
+  // Checked under the lock: turning the setting off frees the buffer from the main loop while another task logs.
+  if (!buffer) {
+    portEXIT_CRITICAL(&lock);
+    return;
+  }
   if (used + len <= BUFFER_BYTES) {
     memcpy(buffer + used, line, len);
     used += len;
@@ -55,7 +65,7 @@ void rotate() {
 void apply() {
   const bool on = SETTINGS.debugLogs != 0;
   if (on && !buffer) {
-    buffer = static_cast<char*>(malloc(BUFFER_BYTES));  // over 4 KB: PSRAM on the device
+    buffer = static_cast<char*>(malloc(BUFFER_BYTES));  // PSRAM where the board has it
     spare = static_cast<char*>(malloc(BUFFER_BYTES));
     if (!spare) {
       free(buffer);
@@ -71,6 +81,15 @@ void apply() {
   } else if (!on) {
     flush();
     setLogSink(nullptr);
+    // Give the memory back at once, not at the next boot.
+    portENTER_CRITICAL(&lock);
+    char* oldBuffer = buffer;
+    buffer = nullptr;
+    used = 0;
+    portEXIT_CRITICAL(&lock);
+    free(oldBuffer);
+    free(spare);
+    spare = nullptr;
 #ifdef LOG_DBG_RUNTIME
     logDebugOn = false;
 #endif
@@ -142,7 +161,8 @@ void flush() {
 void tick() {
   // The settings screen toggles the setting itself; pick the change up here.
   if (active != (SETTINGS.debugLogs != 0)) apply();
-  if (active && millis() - lastFlush >= FLUSH_MS) flush();
+  // A small buffer (no PSRAM) is written out once half full, so a burst of lines is not lost.
+  if (active && (millis() - lastFlush >= FLUSH_MS || used >= BUFFER_BYTES / 2)) flush();
 }
 
 void clear() {
