@@ -2,6 +2,24 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.80.0 (2026-12-19)
+
+Fixes for the X3 and X4, and a batch of fixes from CrossPoint, for every device.
+
+Checked by kos25k on his X3:
+
+- **No more crash when the memory is short.** The debug log no longer takes 64 KB, and file transfer says no instead of crashing.
+- **Holding Up or Down moves one item every half second** in lists, the reader menu and the Library. A hold used to jump a page (kos25k #35).
+- **Library with buttons:** Down from the tabs goes to All / Books only, Confirm switches it, Down again goes to the list (kos25k #39). It could only be tapped before.
+
+Tested on a computer only:
+
+- **Library:** the Recent / ↑% / ↓% bar takes the button focus too, one Down after All / Books only; Confirm goes through the three (kos25k #39).
+- **Settings > Controls > Short Back in Books Goes To:** Home, Browse Files or Library (kos25k #37). It replaces Short Back to File Browser and keeps its choice. A long Back goes to the file browser when the short one goes Home, and Home otherwise.
+- **File transfer leaves about 5 KB more memory free** (from CrossPoint #4288 and #4286).
+- **From CrossPoint:** no saved passwords over WebDAV (#4263); plugin tokens survive a failed write (#3956); TXT and Markdown with broken UTF-8 are repaired instead of cut off (#4643); no hyphens in headings (#4442); TrueType letter spacing rounded once (#4431); dictionary folder names longer than 31 bytes (#4507) and the reader line spacing in plain text definitions (#4633); the side buttons on dictionary pages (#4512); soft hyphens left out of contents titles (#4659); shaded boxes stay readable (#4587); the page counter on the last page (#4410); the bottom margin with a thick progress bar (#4444); a clip selection can reach the end of the page (#4306); the Home cover after a cache delete or theme switch (#4432, #4329); button remapping finishes on release (#4254); bidi brackets (#4295); XTC bit depth (#3806); section files never hold stale bytes (#3813); BMP, ZIP, image and file browser fixes (#4472).
+- Books are laid out again the first time you open them after this update.
+
 ## 0.79.3 (2026-11-29)
 
 Pictures in gray, for every device.
