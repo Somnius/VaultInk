@@ -2,6 +2,14 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.80.2 (2026-12-19)
+
+Font downloads on the X3 and X4, part two.
+
+Tested on a computer only:
+
+- **Downloading a font works on the X3 and X4.** With 0.80.1 the font list opened, but a download stopped with a memory error: the list itself used about 21 KB (kos25k #36). A single download now frees the list while it runs and loads the list again after. "Download all" and "Update all" are unchanged and can still run out of memory on the X3.
+
 ## 0.80.1 (2026-12-19)
 
 Font downloads on the X3 and X4.

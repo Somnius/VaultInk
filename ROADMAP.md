@@ -43,6 +43,7 @@ From kos25k's issues (all checked, open and closed, on 2026-11-01):
 * ✅ (0.80.0; checked by kos25k on his X3) X3/X4: the debug log no longer takes 64 KB and file transfer refuses instead of crashing when memory is short; held Up/Down steps one item per 500 ms (#35); All | Books only takes the button focus (#39).
 * ✅ (0.80.0; computer tests and builds only) The Recent sort bar takes the button focus after All | Books only (#39); `backShortToFileBrowser` is now a choice: short Back in a book goes 0 Home, 1 file browser, 2 Library (#37; old 0/1 keep their meaning).
 * ✅ (0.80.0; computer tests and builds only) CrossPoint batch 1: #4263, #3956, #3813, #4587, #4659, #4633, #4507, #3806, #4295, #4254, #4329, #4432, #4410, #4444, #4306, #4512, #4472, #4643, #4442, #4431, and #4288, #4286 (web server heap). Section and book caches bumped. Batch 2 (memory) and batch 3 (SDK rebase, TLS) come later.
+* ✅ (0.80.2; computer tests and builds only) Single font download frees the font list when the heap is under the TLS limit, then fetches it again: on kos25k's X3, 0.80.1 logged `Low heap for download (33656 free, 24564 max block)` (#36). Bulk download/update still keep the list.
 * ✅ (0.80.1; computer tests and builds only) Font manifest streamed one family at a time (CrossPoint #4695, `FontManifestReader`): on kos25k's X3, 0.80.0 logged `Manifest parse error: NoMemory` (#36). Taken out of batch 2.
 * Open: #38 washed-out text on the X3 went away with Text Anti-Aliasing off; the X3 default is unchanged.
 
