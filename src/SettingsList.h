@@ -345,9 +345,12 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
   // Tilt page turn needs an IMU with a gyroscope. UI-only, like the frontlight
   // entry: a failed probe on one boot must not drop the saved value.
   if (!halTiltSensor.isAvailable()) {
-    v.erase(
-        std::remove_if(v.begin(), v.end(), [](const SettingInfo& s) { return s.nameId == StrId::STR_TILT_PAGE_TURN; }),
-        v.end());
+    v.erase(std::remove_if(v.begin(), v.end(),
+                           [](const SettingInfo& s) {
+                             return s.nameId == StrId::STR_TILT_PAGE_TURN || s.nameId == StrId::STR_TILT_SENSITIVITY ||
+                                    s.nameId == StrId::STR_TILT_DIRECTION;
+                           }),
+            v.end());
   }
   // Hidden on touch boards: the Home button actions (X4 Pro) or the short
   // power click (other touch boards) cover these shortcuts.

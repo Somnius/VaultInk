@@ -258,6 +258,12 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_TILT_PAGE_TURN, &CrossPointSettings::tiltPageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "tiltPageTurn",
                          StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Enum(StrId::STR_TILT_SENSITIVITY, &CrossPointSettings::tiltSensitivity,
+                         {StrId::STR_TILT_LOW, StrId::STR_TILT_MEDIUM, StrId::STR_TILT_HIGH, StrId::STR_TILT_MAX},
+                         "tiltSensitivity", StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Enum(StrId::STR_TILT_DIRECTION, &CrossPointSettings::tiltDirection,
+                         {StrId::STR_TILT_BOTH, StrId::STR_TILT_NEXT_ONLY, StrId::STR_TILT_PREV_ONLY}, "tiltDirection",
+                         StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
                            "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
   if (!BoardConfig::hasTouch())

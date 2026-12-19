@@ -78,8 +78,9 @@ struct PageTurnResult {
 
 inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;
-  const bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward();
-  const bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack();
+  // Read both events every time so a direction that is switched off doesn't keep a stale one (kos25k #46).
+  const bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward() && SETTINGS.tiltDirection != 2;
+  const bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack() && SETTINGS.tiltDirection != 1;
   const auto frontButtons = getFrontPageTurnButtons(input);
   const auto pageButtonTriggered = [&](const MappedInputManager::Button button) {
     if (usePress) return input.wasPressed(button);
