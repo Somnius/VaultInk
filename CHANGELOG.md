@@ -2,6 +2,16 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.80.4 (2026-12-19)
+
+Tilt page turn settings on the X3.
+
+Tested on a computer only:
+
+- **Tilt Sensitivity** (Settings > Controls): Low, Medium, High or Maximum. Medium is the speed tilt page turn always used (kos25k #46).
+- **Tilt Turns** (Settings > Controls): both ways, next page only, or previous page only.
+- Both only show on readers with a motion sensor, like Tilt Page Turn.
+
 ## 0.80.3 (2026-12-19)
 
 Battery current on the X3.
