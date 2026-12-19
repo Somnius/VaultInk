@@ -44,6 +44,31 @@ bool readCw2017Temperature(int& tenths) {
 #endif
 }
 
+// BQ27220 AverageCurrent (0x0C, signed mA, negative = drawing from the battery). X3 and
+// other BQ27220 boards only; the CW2017/CW2015 gauges have no current register.
+bool readBq27220Current(int& milliamps) {
+#ifdef SIMULATOR
+  (void)milliamps;
+  return false;
+#else
+  const auto& gauge = BoardConfig::ACTIVE.batteryGauge;
+  if (gauge.gaugeAddr == 0 || gauge.gaugeType != BoardConfig::GaugeType::Bq27220) return false;
+#if SOC_I2C_NUM > 1
+  TwoWire& wire = gauge.i2cBus == 1 ? Wire1 : Wire;
+#else
+  TwoWire& wire = Wire;
+#endif
+  wire.beginTransmission(gauge.gaugeAddr);
+  wire.write(static_cast<uint8_t>(0x0C));
+  if (wire.endTransmission(false) != 0) return false;
+  if (wire.requestFrom(gauge.gaugeAddr, static_cast<uint8_t>(2), static_cast<uint8_t>(true)) < 2) return false;
+  const int lo = wire.read();
+  const int hi = wire.read();
+  milliamps = static_cast<int16_t>(static_cast<uint16_t>(lo | (hi << 8)));
+  return true;
+#endif
+}
+
 }  // namespace
 
 const char* BatteryActivity::headerTitle() const { return tr(STR_BATTERY); }
@@ -85,6 +110,11 @@ void BatteryActivity::readBattery() {
   add(StrId::STR_BATTERY_VOLTAGE, buffer);
   add(StrId::STR_BATTERY_CHARGING, battery.isCharging() ? tr(STR_YES) : tr(STR_NO));
 #endif
+  int milliamps = 0;
+  if (readBq27220Current(milliamps)) {
+    snprintf(buffer, sizeof(buffer), "%d mA", milliamps);
+    add(StrId::STR_BATTERY_CURRENT, buffer);
+  }
   add(StrId::STR_BATTERY_CHARGER, gpio.isUsbConnected() ? tr(STR_YES) : tr(STR_NO));
   int tenths = 0;
   if (readCw2017Temperature(tenths)) {
