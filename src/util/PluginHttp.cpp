@@ -227,6 +227,8 @@ int request(freeink::SecureHttpClient* session, const std::string& url, const st
           };
           if (!knownLength && !fits(want)) want = needed;
           if (!fits(want)) {
+            // Read only by LOG_ERR, which some builds compile out.
+            // cppcheck-suppress unreadVariable
             const HalMemory::HeapStats heap = HalMemory::getDefaultHeap();
             LOG_ERR("PHTP", "Response needs %u bytes, only %u free (largest block %u)", (unsigned)want,
                     (unsigned)heap.freeBytes, (unsigned)heap.largestBlockBytes);

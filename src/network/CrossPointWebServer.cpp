@@ -2881,6 +2881,8 @@ CrossPointWebServer::PluginJob* CrossPointWebServer::allocPluginJob() {
   if (!pluginJobs) pluginJobs = makeUniqueNoThrow<PluginJob[]>(MAX_PLUGIN_JOBS);
   PluginJob* best = nullptr;
   for (PluginJob& job : pluginJobSlots()) {
+    // The span views pluginJobs, which this object owns, so the pointer outlives the loop.
+    // cppcheck-suppress returnDanglingLifetime
     if (job.state == JOB_EMPTY) return &job;
     const bool finished = job.state == JOB_DONE || job.state == JOB_ERROR;
     if (finished && (!best || job.updatedAt < best->updatedAt)) best = &job;
