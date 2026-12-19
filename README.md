@@ -40,7 +40,7 @@ and follow their links. Later on you'll be able to edit and sync them too.
 It's free and open source (my code is MIT; the firmware binaries are GPL-3.0-or-later, see [License](#license)). It is not affiliated with Obsidian, Xteink or CrossPoint.
 
 > [!WARNING]
-> **Still early.** VaultInk is at 0.79.3. Releases from 0.8.2 on have been tested on a real X4 Pro by one
+> **Still early.** VaultInk is at 0.80.0. Releases from 0.8.2 on have been tested on a real X4 Pro by one
 > tester (kos25k, UC8279 screen); the bugs he found are fixed and listed in the release notes. Much of the
 > newest work has been checked on his device up to 0.66.0 (the status bar page number, Hide Status Bar, search,
 > the Library and the battery page among them). Some of it has only run in the simulator so far: MOBI and AZW
@@ -90,6 +90,10 @@ Page background contrast with a preview, Random page!, the Library's format filt
 MOBI and AZW books, the status bar options with the book page number, and Advanced Typography.
 
 More screenshots are in the sections below and in [docs/](docs/).
+
+## New in 0.80.0: X3 and X4 fixes, and fixes from CrossPoint
+
+kos25k tested on his X3: no more crash when the memory runs short, holding Up or Down moves one item at a time, and the Library's All / Books only switch works with buttons. Also new: the Recent sort bar works with buttons, a short Back in a book can go to the Library (Settings > Controls), and about 25 fixes from CrossPoint, from WebDAV passwords to broken UTF-8 in text files. Books are laid out again once after the update.
 
 ## New in 0.79.3: PNG pictures in gray
 

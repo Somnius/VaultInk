@@ -499,7 +499,7 @@ and no percent, and opens it on the page you left. It is still not added to Rece
 Under the Library's tabs there's a switch, **All** | **Books only**. Books only leaves the notes
 and text files that are not in a vault (and canvases) out of Recent, Title and Author, so the list is just your books. Search still
 works with it on, and finds only books. The choice is remembered. Favourites only ever hold books,
-so the switch isn't shown there.
+so the switch isn't shown there. With buttons (0.80.0), press Down once from the tabs and Confirm switches it.
 
 ## Folders tab (0.56.0)
 
@@ -845,7 +845,8 @@ A `.excalidraw` file (or the Obsidian Excalidraw plugin's `.excalidraw.md`) open
   **Recent** (the usual order), **↑%** (the most read first) and **↓%** (the least read first). A book
   you never opened counts as 0%. Percent sorting leaves out the pinned recent books that sit on top of the
   normal Recent list. The first time you pick it takes a few seconds on a big library while it looks at each
-  book's saved place; the numbers are remembered until you open a book.
+  book's saved place; the numbers are remembered until you open a book. With buttons (0.80.0), press Down
+  from the tabs past All | Books only to reach the bar; Confirm goes through the three.
 - **The percent on every book.** Each book row shows its percent after the author ("Jane Austen  37%"),
   with no progress bar. In the Author tab, where the author is the heading, the percent is on its own
   under the title. Comics and XTC books show theirs too; a file with no saved place shows nothing.

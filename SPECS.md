@@ -134,6 +134,10 @@ Approved design: `docs/design/` (home, quick settings, reading menu, settings; d
 - Books only (0.35.0): `libraryBooksOnly` in settings.json. Drops `.md`/`.canvas` rows from the
   Library index lists and from the Recent pins (`pinnedStore` maps shown pins to store rows).
   Book info (`util/BookInfo`): title/author from the index, else recents, favourites, file name.
+- Button focus on the bars (0.80.0, kos25k #39): `focusedBar` (BAR_FILTER, BAR_SORT) is a step of ring 0,
+  not a ring slot; `barHasFocus()` re-checks `barShown()`, and tab changes, search, formats and taps clear it.
+- Short Back in a book (0.80.0, kos25k #37): `backShortToFileBrowser` is an enum, 0 Home, 1 file browser,
+  2 Library (`ReaderUtils::handleBackNavigation`); a long Back goes to the file browser when short is Home, else Home.
 - Authors as folders (0.36.0): `libraryAuthorFolders`. The Author tab's group view (groupStarts by
   author) is re-applied after every `applyFilter()`; a one-book group is drawn and opened as the book;
   `folderGroup` limits `rowFor()` to that group's run. Spellings are merged at index build (author key).
