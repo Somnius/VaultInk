@@ -44,8 +44,9 @@ bool readCw2017Temperature(int& tenths) {
 #endif
 }
 
-// BQ27220 AverageCurrent (0x0C, signed mA, negative = drawing from the battery). X3 and
-// other BQ27220 boards only; the CW2017/CW2015 gauges have no current register.
+// BQ27220 Current() (0x0C, instant, updated every second, signed mA; reads 0 within the Deadband (5 mA by default),
+// negative = drawing from the battery). X3 and other BQ27220 boards only; the CW2017/CW2015 gauges have no current
+// register.
 bool readBq27220Current(int& milliamps) {
 #ifdef SIMULATOR
   (void)milliamps;

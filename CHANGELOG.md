@@ -8,7 +8,7 @@ Battery current on the X3.
 
 Tested on a computer only:
 
-- **The Battery page shows the current in mA on the X3** (Settings > System > Battery), a 1-second average from the X3's battery gauge, while the page is open (kos25k #45). The reader can't measure anything while it sleeps, and the gauge counts in 1 mA steps, so there is no µA figure. The X4 Pro's gauge has no current reading, so nothing changes there.
+- **The Battery page shows the current in mA on the X3** (Settings > System > Battery), the X3's battery gauge reading, updated every second (by the gauge's default it reads 0 under 5 mA), while the page is open (kos25k #45). The reader can't measure anything while it sleeps, and the gauge counts in 1 mA steps, so there is no µA figure. The X4 Pro's gauge has no current reading, so nothing changes there.
 
 ## 0.80.2 (2026-12-19)
 
