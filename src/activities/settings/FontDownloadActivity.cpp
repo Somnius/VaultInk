@@ -595,11 +595,73 @@ bool FontDownloadActivity::computeFileCrc32(const char* path, uint32_t& outCrc) 
   return true;
 }
 
-void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
+void FontDownloadActivity::downloadFamily(ManifestFamily& family, const bool mayDropCatalog) {
+  downloadingFamilyIndex_ = static_cast<int>(&family - families_.data());
+  job_.family.assign(str(family.name));
+  job_.baseUrl = baseUrl_;
+  job_.files.clear();
+  job_.files.reserve(family.fileCount);
+  for (uint32_t i = 0; i < family.fileCount; i++) {
+    const ManifestFile& file = files_[family.fileStart + i];
+    job_.files.push_back(JobFile{str(file.name), file.size, file.crc32});
+  }
+  runJob(mayDropCatalog);
+}
+
+void FontDownloadActivity::setJobFamilyState(const bool installed, const bool hasUpdate) {
+  if (catalogDropped_) return;  // the reloaded list rescans what is installed
+  if (downloadingFamilyIndex_ < 0 || downloadingFamilyIndex_ >= static_cast<int>(families_.size())) return;
+  families_[downloadingFamilyIndex_].installed = installed;
+  families_[downloadingFamilyIndex_].hasUpdate = hasUpdate;
+}
+
+void FontDownloadActivity::dropCatalog() {
+  // The render task may be reading the catalog (header subtitle).
+  RenderLock lock(*this);
+  clearManifest();
+  std::vector<std::string>().swap(rowLabels_);
+  std::vector<freeink::ui::ListItem>().swap(rowItems_);
+  std::vector<int>().swap(filteredIndices_);
+  std::string().swap(baseUrl_);
+  catalogDropped_ = true;
+}
+
+void FontDownloadActivity::reloadCatalog() {
+  // The Back press that got here releases after the blocking reload; without
+  // this, that release would leave the font browser from the list it lands on.
+  if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
+      mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+    swallowBackRelease_ = true;
+  }
+  closeRouting();
+  catalogDropped_ = false;
+  onWifiSelectionComplete(true);
+  if (state_ == ERROR) {
+    // The font may be installed; only the list failed. Back or Retry fetches
+    // the list again instead of retrying the download.
+    job_.files.clear();
+    catalogDropped_ = true;
+  }
+}
+
+void FontDownloadActivity::leaveDownloadScreen() {
+  if (catalogDropped_) {
+    reloadCatalog();
+    requestUpdate();
+    return;
+  }
+  {
+    RenderLock lock(*this);
+    state_ = FAMILY_LIST;
+    rowsDirty_ = true;  // the download changed installed/hasUpdate
+  }
+  requestUpdate();
+}
+
+void FontDownloadActivity::runJob(const bool mayDropCatalog) {
   {
     RenderLock lock(*this);
     state_ = DOWNLOADING;
-    downloadingFamilyIndex_ = static_cast<int>(&family - families_.data());
     fileProgress_ = 0;
     fileTotal_ = 0;
     cancelRequested_ = false;
@@ -615,10 +677,23 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     LOG_DBG("FONT", "Free heap after SD font cache release: %d bytes", ESP.getFreeHeap());
   }
 
+  const auto heapLow = [] {
+    return ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
+           ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC;
+  };
+  // On the X3/X4 the font list alone holds ~20 KB, enough to push the TLS
+  // session under its limit. Free it for a single download and fetch it again
+  // afterwards.
+  if (heapLow() && mayDropCatalog && !catalogDropped_) {
+    LOG_INF("FONT", "Low heap (%u free, %u max block): freeing the font list", ESP.getFreeHeap(),
+            ESP.getMaxAllocHeap());
+    dropCatalog();
+    LOG_INF("FONT", "After freeing the font list: %u free, %u max block", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  }
+
   // Check before touching the family directory so a failed update leaves the
   // installed family unchanged.
-  if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
-      ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC) {
+  if (heapLow()) {
     LOG_ERR("FONT", "Low heap for download (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
     RenderLock lock(*this);
     state_ = ERROR;
@@ -626,16 +701,23 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     return;
   }
 
-  if (!fontInstaller_.ensureFamilyDir(str(family.name))) {
+  const char* familyName = job_.family.c_str();
+  const auto failJob = [this, familyName](std::string message) {
+    fontInstaller_.deleteFamily(familyName);
+    setJobFamilyState(false, false);
+    RenderLock lock(*this);
+    state_ = ERROR;
+    errorMessage_ = std::move(message);
+  };
+
+  if (!fontInstaller_.ensureFamilyDir(familyName)) {
     RenderLock lock(*this);
     state_ = ERROR;
     errorMessage_ = "Failed to create font directory";
     return;
   }
 
-  for (uint32_t i = 0; i < family.fileCount; i++) {
-    const ManifestFile& file = files_[family.fileStart + i];
-
+  for (const JobFile& file : job_.files) {
     {
       RenderLock lock(*this);
       fileProgress_ = 0;
@@ -644,9 +726,9 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     requestUpdateAndWait();
 
     char destPath[128];
-    FontInstaller::buildFontPath(str(family.name), str(file.name), destPath, sizeof(destPath));
+    FontInstaller::buildFontPath(familyName, file.name.c_str(), destPath, sizeof(destPath));
 
-    downloadUrl_.assign(baseUrl_).append(str(file.name));
+    downloadUrl_.assign(job_.baseUrl).append(file.name);
 
     auto result = HttpDownloader::downloadToFile(
         downloadUrl_, destPath,
@@ -673,72 +755,46 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/true);
 
     if (result == HttpDownloader::ABORTED) {
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+      fontInstaller_.deleteFamily(familyName);
+      setJobFamilyState(false, false);
       if (goHomeRequested_) {
         onGoHome();
         return;
       }
-      {
-        RenderLock lock(*this);
-        state_ = FAMILY_LIST;
-        rowsDirty_ = true;  // installed/hasUpdate just changed above
-      }
+      leaveDownloadScreen();
       return;
     }
 
     if (result != HttpDownloader::OK) {
-      LOG_ERR("FONT", "Download failed: %s (%d)", str(file.name), result);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
-      RenderLock lock(*this);
-      state_ = ERROR;
+      LOG_ERR("FONT", "Download failed: %s (%d)", file.name.c_str(), result);
       const char* why = netFailureText(HttpDownloader::lastFailure());
-      errorMessage_ = why ? std::string(why) : std::string("Download failed: ") + str(file.name);
+      failJob(why ? std::string(why) : std::string("Download failed: ") + file.name);
       return;
     }
 
     uint32_t actualCrc = 0;
     if (!computeFileCrc32(destPath, actualCrc)) {
       LOG_ERR("FONT", "Failed to open file for CRC check: %s", destPath);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
-      RenderLock lock(*this);
-      state_ = ERROR;
-      errorMessage_ = std::string("Failed to compute checksum: ") + str(file.name);
+      failJob(std::string("Failed to compute checksum: ") + file.name);
       return;
     }
     if (actualCrc != file.crc32) {
-      LOG_ERR("FONT", "CRC32 mismatch for %s: got %08x expected %08x", str(file.name), actualCrc, file.crc32);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
-      RenderLock lock(*this);
-      state_ = ERROR;
-      errorMessage_ = std::string("Checksum mismatch: ") + str(file.name);
+      LOG_ERR("FONT", "CRC32 mismatch for %s: got %08x expected %08x", file.name.c_str(), actualCrc, file.crc32);
+      failJob(std::string("Checksum mismatch: ") + file.name);
       return;
     }
-    LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", str(file.name), file.size, actualCrc);
+    LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", file.name.c_str(), file.size, actualCrc);
 
     if (!fontInstaller_.validateCpfontFile(destPath)) {
       LOG_ERR("FONT", "Invalid .cpfont: %s", destPath);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
-      RenderLock lock(*this);
-      state_ = ERROR;
-      errorMessage_ = std::string("Invalid font file: ") + str(file.name);
+      failJob(std::string("Invalid font file: ") + file.name);
       return;
     }
     currentFileIndex_++;
   }
 
   fontInstaller_.refreshRegistry();
-  family.installed = true;
-  family.hasUpdate = false;
+  setJobFamilyState(true, false);
 
   {
     RenderLock lock(*this);
@@ -821,7 +877,7 @@ void FontDownloadActivity::activateSelected() {
     if (!family.installed || family.hasUpdate) {
       currentFileIndex_ = 0;
       currentFileTotal_ = family.fileCount;
-      downloadFamily(family);
+      downloadFamily(family, /*mayDropCatalog=*/true);
     } else {
       promptDeleteSelectedFamily();
       return;
@@ -923,6 +979,15 @@ void FontDownloadActivity::rebuildFamilyRowItems() {
 // --- Input handling ---
 
 bool FontDownloadActivity::handleCustomInput() {
+  if (swallowBackRelease_) {
+    // The Back press that started a list reload releases afterwards; keep that
+    // release from leaving the list the reload landed on.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      swallowBackRelease_ = false;
+      return true;
+    }
+    if (!mappedInput.isPressed(MappedInputManager::Button::Back)) swallowBackRelease_ = false;
+  }
   if (state_ == GROUP_LIST || state_ == FAMILY_LIST) {
     // The base list protocol (Back/Confirm, touch routing, swipe scroll,
     // button navigation) handles both list states.
@@ -934,51 +999,27 @@ bool FontDownloadActivity::handleCustomInput() {
     int y = 0;
     if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
         mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
-      {
-        RenderLock lock(*this);
-        state_ = FAMILY_LIST;
-        rowsDirty_ = true;  // the completed download changed installed/hasUpdate
-      }
-      requestUpdate();
+      leaveDownloadScreen();
     }
   } else if (state_ == ERROR) {
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-      {
-        RenderLock lock(*this);
-        state_ = FAMILY_LIST;
-        rowsDirty_ = true;  // the failed download reset installed/hasUpdate
-      }
-      requestUpdate();
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-      if (downloadingFamilyIndex_ >= 0 && downloadingFamilyIndex_ < static_cast<int>(families_.size())) {
-        downloadFamily(families_[downloadingFamilyIndex_]);
-        requestUpdateAndWait();
-        return true;
-      } else {
-        {
-          RenderLock lock(*this);
-          state_ = FAMILY_LIST;
-          rowsDirty_ = true;
-        }
-        requestUpdate();
-      }
-    } else {
-      int x = 0;
-      int y = 0;
-      if (mappedInput.wasScreenTapped(x, y)) {
-        if (downloadingFamilyIndex_ >= 0 && downloadingFamilyIndex_ < static_cast<int>(families_.size())) {
-          downloadFamily(families_[downloadingFamilyIndex_]);
-          requestUpdateAndWait();
-          return true;
-        }
-        {
-          RenderLock lock(*this);
-          state_ = FAMILY_LIST;
-          rowsDirty_ = true;
-        }
-        requestUpdate();
-      }
+    int x = 0;
+    int y = 0;
+    const bool back = mappedInput.wasPressed(MappedInputManager::Button::Back);
+    const bool retry =
+        !back && (mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y));
+    // Retry needs a job: the catalog may be gone (dropped for memory), but the
+    // copied job is still there. A failed list load has neither.
+    const bool haveJob =
+        !job_.files.empty() && (catalogDropped_ || (downloadingFamilyIndex_ >= 0 &&
+                                                    downloadingFamilyIndex_ < static_cast<int>(families_.size())));
+    if (retry && haveJob) {
+      currentFileIndex_ = 0;
+      currentFileTotal_ = job_.files.size();
+      runJob(/*mayDropCatalog=*/true);
+      requestUpdateAndWait();
+      return true;
     }
+    if (back || retry) leaveDownloadScreen();
   }
 
   return true;
@@ -1036,9 +1077,7 @@ void FontDownloadActivity::render(RenderLock&&) {
                                               hasVisibleFamilies ? tr(STR_DIR_DOWN) : "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state_ == DOWNLOADING) {
-    const auto& family = families_[downloadingFamilyIndex_];
-
-    std::string statusText = std::string(tr(STR_DOWNLOADING)) + " " + str(family.name) + " (" +
+    std::string statusText = std::string(tr(STR_DOWNLOADING)) + " " + job_.family + " (" +
                              std::to_string(currentFileIndex_ + 1) + "/" + std::to_string(currentFileTotal_) + ")";
     renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight, statusText.c_str());
 

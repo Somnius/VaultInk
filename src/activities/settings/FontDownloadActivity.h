@@ -100,6 +100,22 @@ class FontDownloadActivity final : public UiListActivity {
   std::vector<int> filteredIndices_;
   freeink::ui::ListNav groupNav_;
 
+  // The family being downloaded, copied out of the catalog so the catalog can
+  // be freed while the download runs.
+  struct JobFile {
+    std::string name;
+    uint32_t size = 0;
+    uint32_t crc32 = 0;
+  };
+  struct DownloadJob {
+    std::string family;
+    std::string baseUrl;
+    std::vector<JobFile> files;
+  };
+  DownloadJob job_;
+  bool catalogDropped_ = false;
+  bool swallowBackRelease_ = false;
+
   // Download progress
   size_t currentFileIndex_ = 0;
   size_t currentFileTotal_ = 0;
@@ -140,7 +156,16 @@ class FontDownloadActivity final : public UiListActivity {
   // Returns false if the string does not fit the arena reserved for the manifest.
   bool internString(const char* text, StrRef& outRef);
   void clearManifest();
-  void downloadFamily(ManifestFamily& family);
+  // Bulk actions keep the catalog; a single download may drop it (see runJob).
+  void downloadFamily(ManifestFamily& family) { downloadFamily(family, false); }
+  void downloadFamily(ManifestFamily& family, bool mayDropCatalog);
+  void runJob(bool mayDropCatalog);
+  // Frees every catalog allocation but the running job, so a tight heap (X3/X4)
+  // can still fit the TLS session. The list is fetched again afterwards.
+  void dropCatalog();
+  void reloadCatalog();
+  void leaveDownloadScreen();
+  void setJobFamilyState(bool installed, bool hasUpdate);
   void downloadAll();
   void updateAll();
   static bool computeFileCrc32(const char* path, uint32_t& outCrc);
