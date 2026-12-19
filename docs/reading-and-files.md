@@ -589,6 +589,10 @@ measured: the firmware has no way to know, and the page says so. The X4 Pro's ga
 count or battery health, and the firmware can't stop charging at a set level, so those aren't
 there.
 
+Since 0.80.3, on the X3 (BQ27220 gauge) the page also shows the **current in mA**, a 1-second average
+from the gauge, while the page is open (kos25k #40, #45). Nothing can be read while the reader
+sleeps, and the gauge counts in 1 mA steps, so there is no µA figure.
+
 ## Lock screen (0.49.0)
 
 **Settings → System → Lock Screen** (kos25k #22):
