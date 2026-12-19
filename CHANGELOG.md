@@ -2,6 +2,14 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.80.1 (2026-12-19)
+
+Font downloads on the X3 and X4.
+
+Tested on a computer only:
+
+- **Manage Fonts works on the X3 and X4 again.** The font list ran out of memory while it was read, so the screen said the list was invalid (kos25k #36, seen in his log on 0.80.0). The list is now read one font family at a time (from CrossPoint #4695).
+
 ## 0.80.0 (2026-12-19)
 
 Fixes for the X3 and X4, and a batch of fixes from CrossPoint, for every device.
