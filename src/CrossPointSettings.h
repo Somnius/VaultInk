@@ -425,8 +425,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t removeReadBooksFromRecents = 0;
   // Move epub to /Read/ folder on SD card when finished (0 = disabled, 1 = enabled)
   uint8_t moveFinishedToReadFolder = 0;
-  // Short press Back goes to file browser instead of home (0 = disabled, 1 = enabled)
-  uint8_t backShortToFileBrowser = 0;
+  uint8_t backShortToFileBrowser = 0;  // short Back in a book: 0 home, 1 file browser, 2 library (old key name)
   // Image rendering mode in EPUB reader
   uint8_t imageRendering = IMAGES_DISPLAY;
   // Tilt-based page turning (X3 only — requires QMI8658 IMU)

@@ -115,10 +115,16 @@ class LibraryListActivity final : public UiTabListActivity {
   static void filterActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   void setBooksOnly(uint8_t booksOnly);
   bool filterBarShown() const;
-  // All | Books only takes button focus between the tab strip and the rows (kos25k #39: the X3 has no touch).
-  // It is a step of ring 0, not a ring slot of its own, so the row indices stay as they are.
-  bool filterHasFocus() const { return filterFocused && tabsFocused() && filterBarShown(); }
-  bool tabStripFocused() const override { return tabsFocused() && !filterHasFocus(); }
+  bool sortBarShown() const;
+  // All | Books only and the Recent sort bar take button focus between the tab strip and the rows
+  // (kos25k #39: the X3 has no touch). They are steps of ring 0, not ring slots, so row indices stay as they are.
+  enum : uint8_t { BAR_NONE = 0, BAR_FILTER = 1, BAR_SORT = 2 };
+  bool barShown(uint8_t bar) const;
+  bool barHasFocus() const { return focusedBar != BAR_NONE && tabsFocused() && barShown(focusedBar); }
+  bool filterHasFocus() const { return barHasFocus() && focusedBar == BAR_FILTER; }
+  bool sortHasFocus() const { return barHasFocus() && focusedBar == BAR_SORT; }
+  void setPercentSort(uint8_t mode);
+  bool tabStripFocused() const override { return tabsFocused() && !barHasFocus(); }
   std::string infoText;      // the info popup shows it
   unsigned long infoAt = 0;  // when to open the info popup (0 = none pending)
   void promptRemoveMissingFavourite(const std::string& path, const std::string& title);
@@ -267,8 +273,8 @@ class LibraryListActivity final : public UiTabListActivity {
 
   bool lockNextConfirmRelease = false;
   bool lockNextBackRelease = false;
-  bool filterFocused = false;
-  bool navigationStartedOnFilter = false;  // a hold that starts on the filter bar repeats nothing
+  uint8_t focusedBar = BAR_NONE;
+  bool navigationStartedOnBar = false;  // a hold that starts on a bar under the tabs repeats nothing
 
   // Row options modal (Recent long-press menu); owned here so it outlives the
   // touch event that opened it.
