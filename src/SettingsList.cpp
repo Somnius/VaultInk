@@ -261,8 +261,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
                            "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
   if (!BoardConfig::hasTouch())
-    emit(SettingInfo::Toggle(StrId::STR_BACK_SHORT_TO_FILE_BROWSER, &CrossPointSettings::backShortToFileBrowser,
-                             "backShortToFileBrowser", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_BACK_SHORT_IN_READER, &CrossPointSettings::backShortToFileBrowser,
+                           {StrId::STR_EOB_HOME, StrId::STR_BROWSE_FILES, StrId::STR_LIBRARY}, "backShortToFileBrowser",
+                           StrId::STR_CAT_CONTROLS));
 
   // Persisted here; set from the Connectivity -> Plugins popup.
   emit(SettingInfo::Toggle(StrId::STR_PLUGINS, &CrossPointSettings::pluginsEnabled, "pluginsEnabled").withWebHidden());
