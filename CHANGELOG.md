@@ -2,6 +2,14 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.80.3 (2026-12-19)
+
+Battery current on the X3.
+
+Tested on a computer only:
+
+- **The Battery page shows the current in mA on the X3** (Settings > System > Battery), a 1-second average from the X3's battery gauge, while the page is open (kos25k #45). The reader can't measure anything while it sleeps, and the gauge counts in 1 mA steps, so there is no µA figure. The X4 Pro's gauge has no current reading, so nothing changes there.
+
 ## 0.80.2 (2026-12-19)
 
 Font downloads on the X3 and X4, part two.
