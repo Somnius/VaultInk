@@ -50,6 +50,9 @@ class CrossPointWebServer {
   CrossPointWebServer();
   ~CrossPointWebServer();
 
+  // False (and logged) when the free heap is too low for begin(), whose allocations would abort.
+  static bool hasMemoryToStart();
+
   // Start the web server (call after WiFi is connected)
   void begin();
 
@@ -132,6 +135,7 @@ class CrossPointWebServer {
     HalFile file;
     std::string familyName;
     std::string filePath;
+    std::string tmpPath;  // what the upload writes; replaces filePath once valid
     bool valid = false;
     bool magicChecked = false;
     bool isVector = false;  // .ttf/.otf upload (PSRAM boards only) vs .cpfont

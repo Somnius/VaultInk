@@ -172,7 +172,9 @@ cards for:
 - WebDAV and FTP servers (0.74.0)
 
 Passwords are accepted when adding or editing entries, but saved passwords are
-not returned by the API.
+not returned by the API. If you change the address of an OPDS, KOReader sync,
+Memos or translation server, type its password or token again: the reader drops
+the stored one, so it is never sent to a different server.
 
 ### Fonts
 

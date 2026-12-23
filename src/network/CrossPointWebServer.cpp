@@ -52,6 +52,7 @@
 #include "RemoteServerStore.h"
 #include "SdCardFontSystem.h"
 #include "SettingsList.h"
+#include "TranslateStore.h"
 #include "WebDAVHandler.h"
 #include "WifiCredentialStore.h"
 #include "WifiPowerSaveGuard.h"
@@ -201,6 +202,23 @@ CrossPointWebServer::CrossPointWebServer() {}
 
 CrossPointWebServer::~CrossPointWebServer() { stop(); }
 
+bool CrossPointWebServer::hasMemoryToStart() {
+  // The server's route table, WebDAV handler and WebSocket server are allocated by library code that aborts
+  // (no exceptions here) when memory runs out: on an X3 that rebooted the reader mid-start. Refuse up front
+  // instead. From an X3 log: begin() used about 3 KB for the server and 6.6 KB for the routes, then the
+  // WebSocket server failed with 2.2 KB left. The gate is that ~12 KB plus headroom for the WebSocket server
+  // and the first requests; the headroom is an estimate, not measured.
+  constexpr uint32_t MIN_FREE_HEAP = 24 * 1024;
+  constexpr uint32_t MIN_LARGEST_BLOCK = 8 * 1024;
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t largestBlock = ESP.getMaxAllocHeap();
+  if (freeHeap >= MIN_FREE_HEAP && largestBlock >= MIN_LARGEST_BLOCK) return true;
+  LOG_ERR("WEB", "Not enough memory for the web server: free=%u largest=%u (needs %u/%u)",
+          static_cast<unsigned>(freeHeap), static_cast<unsigned>(largestBlock), static_cast<unsigned>(MIN_FREE_HEAP),
+          static_cast<unsigned>(MIN_LARGEST_BLOCK));
+  return false;
+}
+
 void CrossPointWebServer::begin() {
   if (running) {
     LOG_DBG("WEB", "Web server already running");
@@ -329,9 +347,9 @@ void CrossPointWebServer::begin() {
 
   // Collect WebDAV headers and register handler
   // If-None-Match is collected so the static-page handlers can answer conditional GETs with 304
-  const char* collectedHeaders[] = {"Depth",      "Destination", "Overwrite",    "If",
-                                    "Lock-Token", "Timeout",     "If-None-Match"};
-  server->collectHeaders(collectedHeaders, 7);
+  const char* collectedHeaders[] = {"Depth",      "Destination", "Overwrite",     "If",
+                                    "Lock-Token", "Timeout",     "If-None-Match", "Transfer-Encoding"};
+  server->collectHeaders(collectedHeaders, std::size(collectedHeaders));
   server->addHandler(new WebDAVHandler());  // Note: WebDAVHandler will be deleted by WebServer when server is stopped
   LOG_DBG("WEB", "WebDAV handler initialized");
 
@@ -847,14 +865,8 @@ void CrossPointWebServer::handleDownload() const {
     contentType = "application/epub+zip";
   }
 
-  char nameBuf[128] = {0};
-  String filename = "download";
-  if (file.getName(nameBuf, sizeof(nameBuf))) {
-    filename = nameBuf;
-  }
-
   server->setContentLength(file.size());
-  server->sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
+  server->sendHeader("Content-Disposition", "attachment; filename=\"" + itemName + "\"");
   server->send(200, contentType.c_str(), "");
   streamFileToClient(file);
   file.close();
@@ -1062,17 +1074,20 @@ void CrossPointWebServer::handleUpload(UploadState& state) const {
   }
 }
 
-// A note in a vault changed through the web page (or the companion app): LiveSync sends it on the
-// next sync, like a note edited on the device. Pictures and other files aren't sent yet.
-static void noteVaultChange(const String& path) {
-  if (path.startsWith("/Vaults/") && (path.endsWith(".md") || path.endsWith(".canvas"))) {
-    vaultedit::markChanged(path.c_str());
+// A file moved or renamed through the web page (or the companion app): LiveSync sends a note's
+// change on the next sync, and the Library lists a book under its new path.
+static void noteMoved(const String& from, const String& to) {
+  vaultedit::noteExternalDelete(from.c_str());
+  vaultedit::noteExternalChange(to.c_str());
+  if (library::isLibraryBookFile(from.c_str()) || library::isLibraryBookFile(to.c_str())) {
+    library::markLibraryIndexDirty();
   }
 }
 
 void CrossPointWebServer::handleUploadPost(UploadState& state) const {
   if (state.success) {
-    noteVaultChange((state.path.endsWith("/") ? state.path : state.path + "/") + state.fileName);
+    vaultedit::noteExternalChange(
+        ((state.path.endsWith("/") ? state.path : state.path + "/") + state.fileName).c_str());
     server->send(200, "text/plain", "File uploaded successfully: " + state.fileName);
   } else {
     const String error = state.error.isEmpty() ? "Unknown error during upload" : state.error;
@@ -1212,8 +1227,7 @@ void CrossPointWebServer::handleRename() const {
   const bool success = moveBookWithState(itemPath.c_str(), newPath.c_str());  // progress follows the book
 
   if (success) {
-    noteVaultChange(itemPath);
-    noteVaultChange(newPath);
+    noteMoved(itemPath, newPath);
     LOG_DBG("WEB", "Renamed file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Renamed successfully");
   } else {
@@ -1312,8 +1326,7 @@ void CrossPointWebServer::handleMove() const {
   const bool success = moveBookWithState(itemPath.c_str(), newPath.c_str());  // progress follows the book
 
   if (success) {
-    noteVaultChange(itemPath);
-    noteVaultChange(newPath);
+    noteMoved(itemPath, newPath);
     LOG_DBG("WEB", "Moved file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Moved successfully");
   } else {
@@ -1422,9 +1435,11 @@ void CrossPointWebServer::handleDelete() const {
     } else {
       // It's a file (or couldn't open as dir) — remove file
       if (f) f.close();
+      vaultedit::noteExternalDelete(itemPath.c_str());  // before: a power cut can't leave it missing with no mark
       success = removeBookFile(itemPath.c_str());
+      if (!success && Storage.exists(itemPath.c_str())) vaultedit::noteExternalChange(itemPath.c_str());
       if (success) {
-        noteVaultChange(itemPath);
+        if (library::isLibraryBookFile(itemPath.c_str())) library::markLibraryIndexDirty();
         FAVOURITES.remove(itemPath.c_str());
       }
     }
@@ -1488,7 +1503,12 @@ void CrossPointWebServer::handleGetSettings() const {
                             labels[1] == StrId::STR_STATE_ON;
         doc["type"] = toggle ? "toggle" : "enum";
         if (s.valuePtr) {
-          doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+          int value = SETTINGS.*(s.valuePtr);
+          // A home style this board doesn't list is shown as Lyra (UITheme).
+          if (s.valuePtr == &CrossPointSettings::uiTheme && value >= static_cast<int>(labels.size())) {
+            value = CrossPointSettings::LYRA;
+          }
+          doc["value"] = value;
         } else if (s.valueGetter) {
           doc["value"] = static_cast<int>(s.valueGetter());
         }
@@ -1535,9 +1555,12 @@ void CrossPointWebServer::handleGetSettings() const {
         continue;
     }
 
-    const size_t written = serializeJson(doc, output, outputSize);
-    if (written >= outputSize) {
-      LOG_DBG("WEB", "Skipping oversized setting JSON for: %s", s.key);
+    // The font and dictionary lists grow with what is on the card and can outgrow the stack buffer.
+    const size_t length = measureJson(doc);
+    std::unique_ptr<char[]> large;
+    if (length >= outputSize) large = makeUniqueNoThrow<char[]>(length + 1);
+    if (length >= outputSize && !large) {
+      LOG_ERR("WEB", "OOM: %u byte setting JSON for %s", (unsigned)length, s.key);
       continue;
     }
 
@@ -1546,7 +1569,13 @@ void CrossPointWebServer::handleGetSettings() const {
     } else {
       seenFirst = true;
     }
-    server->sendContent(output);
+    if (length >= outputSize) {
+      serializeJson(doc, large.get(), length + 1);
+      server->sendContent(large.get(), length);
+    } else {
+      serializeJson(doc, output, outputSize);
+      server->sendContent(output);
+    }
     yield();                          // Yield to allow WiFi and other tasks to process during a slow send
     resetTaskWatchdogIfSubscribed();  // Reset watchdog: each sendContent() is a blocking network write
   }
@@ -1574,6 +1603,9 @@ void CrossPointWebServer::handlePostSettings() {
   DictionaryRegistry::discover(dictionaries);
   const auto& settings = getSettingsList(&sdFontSystem.registry(), &dictionaries);
   int applied = 0;
+  const std::string oldKoUrl = KOREADER_STORE.getServerUrl();
+  const std::string oldMemosUrl = EXPORT_STORE.memosUrl();
+  const std::string oldTranslateUrl = TRANSLATE_STORE.serverUrl();
 
   for (const auto& s : settings) {
     if (!s.key || s.webHidden) continue;
@@ -1646,6 +1678,26 @@ void CrossPointWebServer::handlePostSettings() {
       default:
         break;
     }
+  }
+
+  // A stored password, token or header value only stays with the server it was typed for: a new address takes the
+  // ones in this request or none, so the web page cannot send a stored one somewhere else.
+  const auto sent = [&doc](const char* key) { return doc[key] | std::string(); };
+  if (KOREADER_STORE.getServerUrl() != oldKoUrl) {
+    KOREADER_STORE.setCredentials(KOREADER_STORE.getUsername(), sent("koPassword"));
+    KOREADER_STORE.setCustomHeader(0, KOREADER_STORE.getCustomHeaders()[0].name, sent("koHeader1Value"));
+    KOREADER_STORE.setCustomHeader(1, KOREADER_STORE.getCustomHeaders()[1].name, sent("koHeader2Value"));
+    KOREADER_STORE.saveToFile();
+  }
+  if (EXPORT_STORE.memosUrl() != oldMemosUrl) {
+    EXPORT_STORE.setMemosToken("");  // cleared first: a token it refuses would leave the old one
+    EXPORT_STORE.setMemosToken(sent("memosToken"));
+    EXPORT_STORE.saveToFile();
+  }
+  if (TRANSLATE_STORE.serverUrl() != oldTranslateUrl) {
+    TRANSLATE_STORE.setApiKey("");
+    TRANSLATE_STORE.setApiKey(sent("translateApiKey"));
+    TRANSLATE_STORE.saveToFile();
   }
 
   SETTINGS.saveToFile();
@@ -1747,8 +1799,10 @@ void CrossPointWebServer::handlePostOpdsServer() {
       return;
     }
     const auto* existing = OPDS_STORE.getServer(static_cast<size_t>(idx));
-    // Preserve existing password if not explicitly provided
-    if (!hasPasswordField && existing) password = existing->password;
+    // A stored password or header value is kept when left out, but only for the address it was typed for, so the
+    // web page cannot send it somewhere else.
+    const bool sameTarget = existing && opdsServer.url == existing->url;
+    if (!hasPasswordField && sameTarget) password = existing->password;
     opdsServer.password = password;
 
     for (size_t i = 0; i < OpdsServer::MAX_CUSTOM_HEADERS; i++) {
@@ -1759,11 +1813,13 @@ void CrossPointWebServer::handlePostOpdsServer() {
           // paired with no name, even if the payload omitted "value".
           opdsServer.customHeaders[i].value.clear();
         } else {
-          opdsServer.customHeaders[i].value =
-              headerValueProvided[i] ? headerValues[i] : (existing ? existing->customHeaders[i].value : std::string());
+          opdsServer.customHeaders[i].value = headerValueProvided[i]
+                                                  ? headerValues[i]
+                                                  : (sameTarget ? existing->customHeaders[i].value : std::string());
         }
       } else if (existing) {
-        opdsServer.customHeaders[i] = existing->customHeaders[i];
+        opdsServer.customHeaders[i].name = existing->customHeaders[i].name;
+        if (sameTarget) opdsServer.customHeaders[i].value = existing->customHeaders[i].value;
       }
     }
 
@@ -2733,8 +2789,9 @@ void CrossPointWebServer::handleFetch() {
     Storage.remove(part.c_str());
     complete = false;
     resp["error"] = "sd write failed";
-  } else if (complete && library::isLibraryBookFile(dest)) {
-    library::markLibraryIndexDirty();
+  } else if (complete) {
+    if (library::isLibraryBookFile(dest)) library::markLibraryIndexDirty();
+    vaultedit::noteExternalChange(dest);
   }
   resp["status"] = status;
   resp["bytes"] = written;
@@ -2817,8 +2874,9 @@ void CrossPointWebServer::handlePluginFsUpload() {
         fail(400, "empty body");
       } else if (!Storage.replaceFile(st.tmp.c_str(), st.path.c_str())) {
         fail(500, "sd write failed");
-      } else if (library::isLibraryBookFile(st.path)) {
-        library::markLibraryIndexDirty();
+      } else {
+        if (library::isLibraryBookFile(st.path)) library::markLibraryIndexDirty();
+        vaultedit::noteExternalChange(st.path);
       }
       return;
     case UPLOAD_FILE_ABORTED:
@@ -3119,6 +3177,7 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
             LOG_DBG("WS", "Zero-byte upload complete: %s", filePath.c_str());
             clearBookCache(filePath.c_str());
             if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
+            vaultedit::noteExternalChange(filePath.c_str());
             wsServer->sendTXT(num, "DONE");
             wsLastProgressSent = 0;
             break;
@@ -3189,6 +3248,7 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
         filePath += wsUploadFileName;
         clearBookCache(filePath.c_str());
         if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
+        vaultedit::noteExternalChange(filePath.c_str());
 
         wsServer->sendTXT(num, "DONE");
         wsLastProgressSent = 0;
@@ -3262,6 +3322,7 @@ void CrossPointWebServer::handleFontUploadData() {
       fontUpload.file = HalFile();
       fontUpload.familyName.clear();
       fontUpload.filePath.clear();
+      fontUpload.tmpPath.clear();
       fontUpload.valid = false;
       fontUpload.magicChecked = false;
       fontUpload.isVector = false;
@@ -3308,8 +3369,11 @@ void CrossPointWebServer::handleFontUploadData() {
       FontInstaller::buildFontPath(family.c_str(), filename.c_str(), path, sizeof(path));
       fontUpload.filePath = path;
 
-      if (!Storage.openFileForWrite("WEB", path, fontUpload.file)) {
-        LOG_ERR("WEB", "Failed to open font file for write: %s", path);
+      // Written beside the font it may replace: that one stays until the new file is complete and valid.
+      fontUpload.tmpPath = fontUpload.filePath + ".tmp";
+      Storage.remove(fontUpload.tmpPath.c_str());
+      if (!Storage.openFileForWrite("WEB", fontUpload.tmpPath, fontUpload.file)) {
+        LOG_ERR("WEB", "Failed to open font file for write: %s", fontUpload.tmpPath.c_str());
         fontUpload.buffer.reset();
         break;
       }
@@ -3383,8 +3447,11 @@ void CrossPointWebServer::handleFontUploadData() {
       fontUpload.bufferPos = 0;
       fontUpload.buffer.reset();
 
-      if (!fontUpload.valid && !fontUpload.filePath.empty()) {
-        Storage.remove(fontUpload.filePath.c_str());
+      // A file too short for the magic check is no font.
+      fontUpload.valid = fontUpload.valid && fontUpload.magicChecked &&
+                         Storage.replaceFile(fontUpload.tmpPath.c_str(), fontUpload.filePath.c_str());
+      if (!fontUpload.valid && !fontUpload.tmpPath.empty()) {
+        Storage.remove(fontUpload.tmpPath.c_str());
       }
 
       LOG_DBG("WEB", "Font upload end: valid=%d, %zu bytes", fontUpload.valid, fontUpload.bytesWritten);
@@ -3397,8 +3464,8 @@ void CrossPointWebServer::handleFontUploadData() {
       if (fontUpload.file) {
         fontUpload.file.close();
       }
-      if (!fontUpload.filePath.empty()) {
-        Storage.remove(fontUpload.filePath.c_str());
+      if (!fontUpload.tmpPath.empty()) {
+        Storage.remove(fontUpload.tmpPath.c_str());
       }
       fontUpload.valid = false;
       LOG_DBG("WEB", "Font upload aborted");

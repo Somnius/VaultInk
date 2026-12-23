@@ -502,6 +502,8 @@
       return;
     }
 
+    const keptSecrets = allSettings.filter(s => s.hasPassword && !(s.key in changes)).map(s => s.key);
+
     try {
       const response = await fetch('/api/settings', {
         method: 'POST',
@@ -523,7 +525,10 @@
       // Patterns): read them all again, so the page shows what the reader now has.
       await loadSettings();
 
-      showWebToast('Settings saved successfully!', false);
+      // The reader drops a stored password or token when its server address changes.
+      const dropped = allSettings.some(s => keptSecrets.includes(s.key) && !s.hasPassword);
+      showWebToast(dropped ? 'Saved. The server address changed: type its password or token again.'
+                           : 'Settings saved successfully!', false);
     } catch (e) {
       console.error(e);
       showWebToast('Error: ' + e.message, true);
@@ -814,8 +819,10 @@
         body: JSON.stringify(data)
       });
       if (!resp.ok) throw new Error(await resp.text());
-      showWebToast('OPDS server saved!', false);
+      const hadPassword = idx >= 0 && opdsServers[idx].hasPassword && !pass;
       await loadOpdsServers();
+      showWebToast(hadPassword && !opdsServers[idx].hasPassword
+                   ? 'Saved. The server address changed: type its password again.' : 'OPDS server saved!', false);
     } catch (e) {
       showWebToast('Error: ' + e.message, true);
     }

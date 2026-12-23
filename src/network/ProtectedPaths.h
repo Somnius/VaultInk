@@ -10,16 +10,22 @@
 // Credential stores no web request (file manager, plugin endpoints) or plugin
 // manifest may read or write: their passwords are obfuscated with a device
 // key, so the files must stay on the device. Mirrors the getFilePath() of
-// WifiCredentialStore, OpdsServerStore, KOReaderCredentialStore and
-// RemoteServerStore (the WebDAV, FTP and SSH servers), and the SSH folder
-// (/.vaultink/ssh: the device's sealed private key and the pinned host keys,
-// docs/ssh.md). Prefix match, so the stores' temp/backup siblings and
-// everything in the SSH folder are covered too.
+// WifiCredentialStore, OpdsServerStore, KOReaderCredentialStore,
+// RemoteServerStore (the WebDAV, FTP and SSH servers), HighlightExportStore,
+// TranslateStore, OpdsTokenStore and the LCP stores (lcp_passphrases.json,
+// lcp_device.json), the LiveSync profiles and pending Setup URI
+// (docs/livesync.md; ca.pem beside them stays reachable), the lock PIN digest,
+// and the SSH folder (/.vaultink/ssh: the device's sealed private key and the
+// pinned host keys, docs/ssh.md). Prefix match, so the stores' temp/backup
+// siblings and everything in the SSH and profiles folders are covered too.
 namespace protectedpaths {
 
-inline constexpr const char* SENSITIVE_FILES[] = {"/.crosspoint/wifi.json", "/.crosspoint/opds.json",
-                                                  "/.crosspoint/koreader.json", "/.crosspoint/remotes.json",
-                                                  "/.vaultink/ssh"};
+inline constexpr const char* LIVESYNC_FOLDER = "/.vaultink/livesync";
+inline constexpr const char* SENSITIVE_FILES[] = {
+    "/.crosspoint/wifi.json",        "/.crosspoint/opds.json",    "/.crosspoint/opds_tokens.json",
+    "/.crosspoint/koreader.json",    "/.crosspoint/remotes.json", "/.crosspoint/exports.json",
+    "/.crosspoint/translate.json",   "/.crosspoint/lcp_",         "/.vaultink/livesync/profile",
+    "/.vaultink/livesync/setup-uri", "/.vaultink/lock-pin",       "/.vaultink/ssh"};
 
 // SdFat also opens a name by its generated 8.3 alias (".crosspoint" is
 // CROSSP~1), which no spelling check can map back to the long name.
@@ -59,8 +65,9 @@ inline bool isSensitivePath(const char* path) {
       const char* last = seg + len;
       while (first < last && *first == ' ') first++;
       while (last > first && (last[-1] == '.' || last[-1] == ' ')) last--;
-      // The stores sit two levels deep; an alias further down cannot reach one.
-      if (depth < 2 && isShortAlias(first, last)) return true;
+      // The stores sit two levels deep, LiveSync's three; an alias further down cannot reach one.
+      const bool storeLevel = depth < 2 || (depth == 2 && strcasecmp(canon.c_str(), LIVESYNC_FOLDER) == 0);
+      if (storeLevel && isShortAlias(first, last)) return true;
       if (first < last) {
         canon += '/';
         canon.append(first, static_cast<size_t>(last - first));

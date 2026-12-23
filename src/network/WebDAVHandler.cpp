@@ -3,18 +3,65 @@
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <HiddenItems.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 
 #include "ClippingStore.h"
 #include "ProtectedPaths.h"
 #include "util/BookCacheUtils.h"
 #include "util/TaskWatchdog.h"
+#include "util/VaultEdit.h"
 
 namespace {
 // RFC 1123 date format helper: "Sun, 06 Nov 1994 08:49:37 GMT"
 // ESP32 doesn't have real-time clock set by default, so we use a fixed epoch date
 // as a fallback. The date is not critical for WebDAV Class 1 operations.
 const char* FIXED_DATE = "Thu, 01 Jan 2024 00:00:00 GMT";
+
+void markLibraryIfBook(const String& path) {
+  if (library::isLibraryBookFile(path.c_str())) library::markLibraryIndexDirty();
+}
+
+// `path` plus `suffix`, made longer while that name is taken: a leftover may be the file being moved or copied.
+String freeNameBeside(const String& path, const char* suffix) {
+  String name = path + suffix;
+  while (Storage.exists(name.c_str())) name += '_';
+  return name;
+}
+
+// Whether two paths of existing files open the same one: the card's names ignore case and have 8.3 aliases. Only the
+// card can tell, so `dst` is renamed aside for a moment. True as well when that fails, so nothing is removed then.
+bool isSameFile(const String& src, const String& dst) {
+  const String aside = freeNameBeside(dst, ".davold");
+  if (!Storage.rename(dst.c_str(), aside.c_str())) return true;
+  const bool same = !Storage.exists(src.c_str());
+  if (!Storage.rename(aside.c_str(), same ? src.c_str() : dst.c_str())) {
+    LOG_ERR("DAV", "Could not rename %s back", aside.c_str());
+    return true;
+  }
+  return same;
+}
+
+// Whether `path` lies inside `folder`, however the folder is spelled in it. The card is asked with a marker file.
+// True as well when the marker can't be written.
+bool isInsideFolder(const String& folder, const String& path) {
+  int end = 0;
+  for (int i = 0; i >= 0; i = folder.indexOf('/', i + 1)) {
+    end = path.indexOf('/', end + 1);
+    if (end < 0) return false;  // not deeper than the folder
+  }
+  const String ancestor = path.substring(0, end);
+  if (ancestor == folder) return true;
+  const String marker = folder + "/.davmark";
+  const String seen = ancestor + "/.davmark";
+  Storage.remove(seen.c_str());
+  HalFile file;
+  if (!Storage.openFileForWrite("DAV", marker, file)) return true;
+  file.close();
+  const bool inside = Storage.exists(seen.c_str());
+  Storage.remove(marker.c_str());
+  return inside;
+}
 }  // namespace
 
 // ── RequestHandler interface ─────────────────────────────────────────────────
@@ -49,7 +96,9 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
   (void)uri;
   if (raw.status == RAW_START) {
     _putPath = getRequestPath(server);
-    if (isProtectedPath(_putPath)) {
+    // WebServer reads a body by its Content-Length only: a chunked one looks empty and would empty the file.
+    _putNoLength = !server.header("Transfer-Encoding").isEmpty();
+    if (_putNoLength || isProtectedPath(_putPath)) {
       _putOk = false;
       return;
     }
@@ -401,6 +450,11 @@ void WebDAVHandler::handlePut(WebServer& s) {
     return;
   }
 
+  if (_putNoLength) {
+    s.send(411, "text/plain", "Length Required");
+    return;
+  }
+
   if (!_putOk) {
     String tempPath = path + ".davtmp";
     Storage.remove(tempPath.c_str());
@@ -409,6 +463,8 @@ void WebDAVHandler::handlePut(WebServer& s) {
   }
 
   clearBookCache(path.c_str());
+  markLibraryIfBook(path);
+  vaultedit::noteExternalChange(path.c_str());
   s.send(_putExisted ? 204 : 201);
   LOG_DBG("DAV", "PUT complete: %s", path.c_str());
 }
@@ -457,9 +513,12 @@ void WebDAVHandler::handleDelete(WebServer& s) {
     }
   } else {
     file.close();
+    vaultedit::noteExternalDelete(path.c_str());  // before: a power cut can't leave it missing with no mark
     if (removeBookFile(path.c_str())) {
+      markLibraryIfBook(path);
       s.send(204);
     } else {
+      if (Storage.exists(path.c_str())) vaultedit::noteExternalChange(path.c_str());
       s.send(500, "text/plain", "Failed to delete file");
     }
   }
@@ -555,21 +614,59 @@ void WebDAVHandler::handleMove(WebServer& s) {
     return;
   }
 
-  if (dstExists && !removeBookFile(dstPath.c_str())) {
-    s.send(500, "text/plain", "Failed to remove destination");
-    return;
-  }
-
   HalFile file = Storage.open(srcPath.c_str());
   if (!file) {
     s.send(500, "text/plain", "Failed to open source");
     return;
   }
-
+  const bool srcIsFolder = file.isDirectory();
   file.close();
+  if (srcIsFolder && isInsideFolder(srcPath, dstPath)) {
+    s.send(403, "text/plain", "Cannot move a folder into itself");
+    return;
+  }
+
+  // The file being replaced waits under another name, with its clippings, until the move is done.
+  std::string aside;
+  if (dstExists) {
+    HalFile dst = Storage.open(dstPath.c_str());
+    const bool dstIsFolder = dst && dst.isDirectory();
+    if (dst) dst.close();
+    if (dstIsFolder) {
+      s.send(409, "text/plain", "Destination is a folder");
+      return;
+    }
+    if (isSameFile(srcPath, dstPath)) {
+      s.send(403, "text/plain", "Source and destination are the same file");
+      return;
+    }
+    aside = freeNameBeside(dstPath, ".davold").c_str();
+    if (!ClippingStore::moveBook(dstPath.c_str(), aside)) {
+      s.send(500, "text/plain", "Failed to replace destination");
+      return;
+    }
+    clearBookCache(dstPath.c_str());
+  }
+
   const bool success = moveBookWithState(srcPath.c_str(), dstPath.c_str());  // progress follows the book
+  if (dstExists) {
+    if (success) {
+      removeBookFile(aside);
+    } else if (!ClippingStore::moveBook(aside, dstPath.c_str())) {
+      LOG_ERR("DAV", "Could not put %s back", dstPath.c_str());
+    }
+  }
 
   if (success) {
+    if (srcIsFolder) {
+      library::markLibraryIndexDirty();
+      vaultedit::noteTreeMoved(srcPath.c_str(), dstPath.c_str());
+    } else {
+      markLibraryIfBook(srcPath);
+      markLibraryIfBook(dstPath);
+      vaultedit::noteExternalDelete(srcPath.c_str());
+      vaultedit::noteExternalChange(dstPath.c_str());
+    }
     s.send(dstExists ? 204 : 201);
   } else {
     s.send(500, "text/plain", "Move failed");
@@ -636,11 +733,29 @@ void WebDAVHandler::handleCopy(WebServer& s) {
   }
 
   if (dstExists) {
-    Storage.remove(dstPath.c_str());
+    HalFile dst = Storage.open(dstPath.c_str());
+    const bool dstIsFolder = dst && dst.isDirectory();
+    if (dst) dst.close();
+    srcFile.close();  // not open while the check renames files
+    if (dstIsFolder) {
+      s.send(409, "text/plain", "Destination is a folder");
+      return;
+    }
+    if (isSameFile(srcPath, dstPath)) {
+      s.send(403, "text/plain", "Source and destination are the same file");
+      return;
+    }
+    srcFile = Storage.open(srcPath.c_str());
+    if (!srcFile) {
+      s.send(500, "text/plain", "Failed to open source");
+      return;
+    }
   }
 
+  // Written to a temp file, like PUT, so a failed copy leaves the destination as it was
+  const String tempPath = freeNameBeside(dstPath, ".davtmp");
   HalFile dstFile;
-  if (!Storage.openFileForWrite("DAV", dstPath, dstFile)) {
+  if (!Storage.openFileForWrite("DAV", tempPath, dstFile)) {
     srcFile.close();
     s.send(500, "text/plain", "Failed to create destination");
     return;
@@ -652,7 +767,10 @@ void WebDAVHandler::handleCopy(WebServer& s) {
   while (srcFile.available()) {
     resetTaskWatchdogIfSubscribed();
     int bytesRead = srcFile.read(buf, sizeof(buf));
-    if (bytesRead <= 0) break;
+    if (bytesRead <= 0) {
+      copyOk = false;  // a read error, not the end: a cut copy must not replace the destination
+      break;
+    }
     size_t written = dstFile.write(buf, bytesRead);
     if (written != (size_t)bytesRead) {
       copyOk = false;
@@ -663,10 +781,14 @@ void WebDAVHandler::handleCopy(WebServer& s) {
   srcFile.close();
   dstFile.close();
 
+  copyOk = copyOk && Storage.replaceFile(tempPath.c_str(), dstPath.c_str());
   if (copyOk) {
+    clearBookCache(dstPath.c_str());
+    markLibraryIfBook(dstPath);
+    vaultedit::noteExternalChange(dstPath.c_str());
     s.send(dstExists ? 204 : 201);
   } else {
-    Storage.remove(dstPath.c_str());
+    Storage.remove(tempPath.c_str());
     s.send(500, "text/plain", "Copy failed - disk full?");
   }
 }

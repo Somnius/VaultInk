@@ -17,6 +17,7 @@ class WebDAVHandler : public RequestHandler {
   String _putPath;
   bool _putOk = false;
   bool _putExisted = false;
+  bool _putNoLength = false;  // a chunked body, which WebServer cannot read
 
   // WebDAV method handlers
   void handleOptions(WebServer& s);

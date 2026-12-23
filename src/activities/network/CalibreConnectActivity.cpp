@@ -32,6 +32,7 @@ void CalibreConnectActivity::onEnter() {
   lastCompleteAt = 0;
   lastProcessedCompleteAt = 0;
   exitRequested = false;
+  outOfMemory = false;
 
   if (WiFi.status() != WL_CONNECTED) {
     startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
@@ -89,6 +90,13 @@ void CalibreConnectActivity::startWebServer() {
     LOG_DBG("CAL", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
     fcm->releaseSdFontCaches();
     LOG_DBG("CAL", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
+  }
+
+  if (!CrossPointWebServer::hasMemoryToStart()) {
+    outOfMemory = true;
+    state = CalibreConnectState::ERROR;
+    requestUpdate();
+    return;
   }
 
   webServer.reset(new CrossPointWebServer());
@@ -186,7 +194,8 @@ void CalibreConnectActivity::render(RenderLock&&) {
   if (state == CalibreConnectState::SERVER_STARTING) {
     renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CALIBRE_STARTING));
   } else if (state == CalibreConnectState::ERROR) {
-    renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CONNECTION_FAILED), true, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_12_FONT_ID, top, outOfMemory ? tr(STR_MEMORY_ERROR) : tr(STR_CONNECTION_FAILED), true,
+                              EpdFontFamily::BOLD);
   } else if (state == CalibreConnectState::SERVER_RUNNING) {
     GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
                       connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());

@@ -88,9 +88,15 @@ Response:
 Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden/protected.
 
-The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
-`koreader.json`, `remotes.json`) can never be downloaded, uploaded, renamed, moved, deleted or
-written by a plugin over the network, however the path is spelled.
+The saved-credential stores can never be downloaded, uploaded, renamed, moved, deleted or
+written by a plugin over the network, however the path is spelled. They are:
+
+- in `/.crosspoint`: `wifi.json`, `opds.json`, `opds_tokens.json`, `koreader.json`, `remotes.json`,
+  `exports.json`, `translate.json` and the `lcp_` files
+- in `/.vaultink`: `livesync/profile.json`, `livesync/profiles`, `livesync/setup-uri.txt`,
+  `lock-pin.txt` and `ssh`
+
+`/.vaultink/livesync/ca.pem` (your own CA for LiveSync) is not one of them and stays reachable.
 
 ### `GET /download`
 
@@ -138,7 +144,10 @@ Notes:
 - Uploading a book file (`.epub`, `.txt`, `.md`, `.xtc`), here or through the
   WebSocket upload, marks the Library index stale, so the book appears the next
   time the Library opens. Hidden files and folders (names that start with `.`)
-  don't mark it.
+  don't mark it. Renaming, moving or deleting a book, and changing one over
+  WebDAV, mark it too.
+- A note (`.md`) or canvas in `/Vaults/`, uploaded, renamed, moved or deleted here,
+  through the WebSocket upload or over WebDAV, is sent on the next LiveSync sync.
 - HTTP upload uses a 4 KB write buffer before flushing to the SD card.
 
 ### `POST /mkdir`
@@ -270,6 +279,10 @@ Successful response:
 Applied 2 setting(s)
 ```
 
+Changing `koServerUrl`, `memosUrl` or `translateServerUrl` drops the secrets stored for the
+old address (`koPassword`, `koHeader1Value` and `koHeader2Value`; `memosToken`;
+`translateApiKey`), unless the same request sends new ones.
+
 ## Font Management API
 
 ### `GET /api/fonts`
@@ -370,7 +383,8 @@ Response:
 ### `POST /api/opds`
 
 Adds or updates an OPDS server. Include `index` to update an existing entry.
-If `password` is omitted during an update, the existing password is preserved.
+If `password` or a header's `value` is omitted during an update, the stored one is
+preserved, as long as `url` stays the same. A new `url` drops it, so send it again.
 
 ```bash
 curl -X POST \
@@ -644,7 +658,17 @@ OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE, COPY, LOCK, UNLOCK
 
 Notes:
 
-- `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
+- `PUT` and `COPY` write to a temporary `.davtmp` file first, then rename it into place.
+- `PUT` needs a `Content-Length`. A chunked upload (`Transfer-Encoding`) gets `411`
+  and changes nothing.
+- `MOVE` over an existing file keeps the old one as `.davold` until the move is done, and
+  puts it back when the move fails. After a power cut in between, that file stays on the card.
+- `MOVE` or `COPY` between two spellings of the same file (only the letter case differs)
+  gets `403`. The card's names ignore case. To change only the case, rename to another
+  name first.
+- `MOVE` or `COPY` onto an existing folder gets `409`, and moving a folder into itself `403`.
+- Moving a whole folder inside `/Vaults/` is recorded for LiveSync only for the notes in it that
+  had changes not sent yet; move the notes one by one if the server should follow for all.
 - Protected paths are rejected.
 - `LOCK` and `UNLOCK` are accepted for client compatibility only. The server
   does not implement full WebDAV Class 2 locking semantics such as persistent
