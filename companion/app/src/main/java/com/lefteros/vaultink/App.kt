@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,12 +71,13 @@ private const val TAB_FILES = 2
 private const val TAB_SETTINGS = 3
 
 @Composable
-fun App(draft: Draft, onDraft: (Draft) -> Unit) {
+fun App(draft: Draft, isClosed: () -> Boolean = { false }, onDraft: (Draft) -> Unit) {
     val context = LocalContext.current
     var host by remember { mutableStateOf(prefs(context).getString("host", "") ?: "") }
     // Kept over a rotation or a light/dark switch, so the open screen doesn't fall back to a new search.
     var status by rememberSaveable(stateSaver = StatusSaver) { mutableStateOf<DeviceStatus?>(null) }
-    var searching by remember { mutableStateOf(false) }
+    // True from the start when connect() is about to run, so shared books aren't queued before the search.
+    var searching by remember { mutableStateOf(status == null) }
     var tab by rememberSaveable { mutableIntStateOf(TAB_HOME) }
     var intro by remember { mutableStateOf(!prefs(context).getBoolean("intro_seen", false)) }
     // What draws over the tabs: "help", "about", or one of SETUP_PAGES.
@@ -147,7 +149,10 @@ fun App(draft: Draft, onDraft: (Draft) -> Unit) {
     LaunchedEffect(Unit) { if (status == null) connect() }
 
     // Something shared from another app opens in the Note tab.
-    LaunchedEffect(draft.text, draft.pictures) {
+    var openedShare by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(draft.shareId) {
+        if (draft.shareId == 0L || draft.shareId == openedShare) return@LaunchedEffect
+        openedShare = draft.shareId
         if (draft.text.isNotEmpty() || draft.pictures.isNotEmpty()) tab = TAB_NOTE
     }
 
@@ -191,7 +196,7 @@ fun App(draft: Draft, onDraft: (Draft) -> Unit) {
                     LaunchedEffect(draft.books) {
                         val n = withContext(Dispatchers.IO) {
                             draft.books.count { book ->
-                                shareFolderFor(book.name)?.let { Outbox.addFile(context, it, book); true } ?: false
+                                shareFolderFor(book.name)?.let { Outbox.addFile(context, it, book) } ?: false
                             }
                         }
                         onDraft(draft.copy(books = emptyList()))
@@ -218,11 +223,11 @@ fun App(draft: Draft, onDraft: (Draft) -> Unit) {
                                 OutboxLine(waiting)
                                 if (client != null) {
                                     Hint(R.string.hint_note)
-                                    NoteScreen(client, draft, onDraft) { waiting = Outbox.count(context) }
+                                    NoteScreen(client, draft, isClosed, onDraft) { waiting = Outbox.count(context) }
                                 } else if (!prefs(context).getString("vault", "").isNullOrEmpty()) {
                                     // A note can still be written: it waits in the outbox (needs a vault used before).
                                     Hint(R.string.offline_note_hint)
-                                    NoteScreen(null, draft, onDraft) { waiting = Outbox.count(context) }
+                                    NoteScreen(null, draft, isClosed, onDraft) { waiting = Outbox.count(context) }
                                 } else {
                                     OfflineNotice { connect() }
                                 }

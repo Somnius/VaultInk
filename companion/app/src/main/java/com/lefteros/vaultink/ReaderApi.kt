@@ -109,11 +109,12 @@ object ReaderApi {
         name.isNotBlank() && !name.startsWith(".") && '/' !in name && '\\' !in name
 
     /**
-     * The folder inside a vault a note goes to, as typed, made safe: `\` reads as `/`, and empty
-     * parts, `.` and `..` are dropped, so the path can't climb out of the vault. "" is the vault itself.
+     * The folder inside a vault a note goes to, as typed, made safe: `\` reads as `/`, each part
+     * becomes a name the card accepts (no `:` or `?`, no leading dot), and parts with nothing left are
+     * dropped (`.` and `..` too), so the path can't climb out of the vault. "" is the vault itself.
      */
     fun noteFolder(typed: String): String =
-        typed.replace('\\', '/').split('/').map { it.trim() }.filter { it.isNotEmpty() && it != "." && it != ".." }
+        typed.replace('\\', '/').split('/').map { DeviceClient.safeName(it) }.filter { it.isNotEmpty() }
             .joinToString("/")
 
     fun parseLiveSyncStatus(body: String): LiveSyncStatus {

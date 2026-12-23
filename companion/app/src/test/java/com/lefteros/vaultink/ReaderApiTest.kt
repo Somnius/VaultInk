@@ -296,6 +296,13 @@ class ReaderApiTest {
         assertEquals("a/b", ReaderApi.noteFolder("a/./b/.."))
         assertEquals("a/b", ReaderApi.noteFolder("a\\..\\b"))
         assertEquals("", ReaderApi.noteFolder(""))
+        assertEquals("", ReaderApi.noteFolder(". ../. ."))
+    }
+
+    @Test
+    fun aNoteFolderHasOnlyNamesTheCardAccepts() {
+        assertEquals("Work  ideas", ReaderApi.noteFolder("Work: ideas"))
+        assertEquals("drafts/new", ReaderApi.noteFolder(".drafts/new?"))
         assertEquals("Σημειώσεις/v1.2", ReaderApi.noteFolder(" Σημειώσεις / v1.2 "))
     }
 

@@ -87,7 +87,9 @@ with JUnit tests.
 
 Pick a vault (the folders in `/Vaults`) and a folder (default `Inbox`), write a title and text,
 and **Send to VaultInk**. The note is saved as `<title>.md` with the title as its heading. A name
-that's already there gets `-2`, `-3`, ... added. The draft stays until it's saved.
+that's already there gets `-2`, `-3`, ... added. The draft stays until it's saved, also
+when you turn the phone, with the vault and folder you picked. A note the reader refuses stays in
+the form, with the reason; if you closed the screen while it was being sent, it goes to the outbox.
 
 Sharing from another app works too: text and pictures shared to VaultInk open in this tab. The
 first line of shared text becomes the title. Pictures go to the vault's `attachments` folder and
@@ -106,12 +108,14 @@ companion read is named too, so nothing disappears without a word.
 ### When the reader isn't there (0.4.0)
 
 With no reader found you can still write a note: the Note tab keeps its form (0.6.0; before, it was
-under the "No VaultInk found" steps), with the vaults the app saw last time. **Send to VaultInk** then keeps the note on the
-phone ("kept, it goes to the reader when it's found"). Books and comics shared with no reader, or
+under the "No VaultInk found" steps), with the vault you used last (the form shows once a note has
+been sent from this phone). **Send to VaultInk** then keeps the note on the phone ("kept, it goes to
+the reader when it's found"). Books and comics shared with no reader, or
 whose upload breaks off, are kept the same way. The kept items survive closing the app; the top of
 the Note tab says how many are waiting. The next time the app finds the reader it sends them,
 oldest first, and says how many went. An item is deleted from the phone only after the reader took
-it; if the reader goes away halfway, the rest wait for the next time.
+it; if the reader goes away halfway, the rest wait for the next time. An item the reader refuses
+waits too, without holding up the others.
 
 Notes saved this way, or uploaded through the web page into `/Vaults`, are marked as changed, so
 the device's next LiveSync sync sends them to the server (from 0.29.0).

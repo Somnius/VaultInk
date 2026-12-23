@@ -121,17 +121,22 @@ class ComicsActivity : ComponentActivity() {
         private var out: FileOutputStream? = null
         private var file: File? = null
         private var written = 0L
+        private var failed = false  // the rest of a file that failed is still coming: skip it
 
         fun onMessage(json: String) = worker.execute {
             runCatching {
                 val msg = JSONObject(json)
-                when (msg.optString("t")) {
+                val type = msg.optString("t")
+                if (failed && (type == "chunk" || type == "end")) return@runCatching
+                when (type) {
                     "begin" -> {
+                        failed = false
                         closeQuietly()
                         if (msg.optDouble("s", 0.0) > MAX_FILE_BYTES) error(getString(R.string.comics_too_big))
-                        val name = DeviceClient.safeName(msg.optString("n")).ifEmpty { "comic.xtch" }
+                        val name = DeviceClient.safeFileName(msg.optString("n")).ifEmpty { "comic.xtch" }
                         val dir = File(cacheDir, "comics").apply { mkdirs() }
-                        val f = unique(dir, name)
+                        // A second file with the same name doesn't replace the one waiting in the dialog.
+                        val f = DeviceClient.freeFile(dir, name)
                         file = f
                         out = FileOutputStream(f)
                         written = 0
@@ -154,18 +159,10 @@ class ComicsActivity : ComponentActivity() {
                     "fail" -> error(msg.optString("m"))
                 }
             }.onFailure { e ->
+                failed = true
                 closeQuietly()
                 main.post { receiving = null; failure = e.message ?: e.toString() }
             }
-        }
-
-        // A second file with the same name doesn't replace the one waiting in the dialog.
-        private fun unique(dir: File, wanted: String): File {
-            var f = File(dir, wanted)
-            val dot = wanted.lastIndexOf('.').let { if (it > 0) it else wanted.length }
-            var n = 2
-            while (f.exists()) f = File(dir, wanted.substring(0, dot) + "-${n++}" + wanted.substring(dot))
-            return f
         }
 
         // Drops a file that didn't arrive whole.

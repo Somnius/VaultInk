@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Surface
@@ -36,21 +37,28 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 /**
  * Something another app shared: text, and pictures copied into the cache right away. Books and
  * comics go to the reader as files instead (`books`); other files are named in `refused`, and files
- * the sharing app didn't let us read in `unreadable`.
+ * the sharing app didn't let us read in `unreadable`. `shareId` tells one share from the next; 0 for
+ * a note typed here.
  */
 data class Draft(
     val title: String = "",
@@ -59,7 +67,40 @@ data class Draft(
     val books: List<File> = emptyList(),
     val refused: List<String> = emptyList(),
     val unreadable: List<String> = emptyList(),
-)
+    val shareId: Long = 0,
+) {
+    fun toJson(): String = JSONObject().put("title", title).put("text", text)
+        .put("pictures", JSONArray(pictures.map { it.path })).put("books", JSONArray(books.map { it.path }))
+        .put("refused", JSONArray(refused)).put("unreadable", JSONArray(unreadable)).put("shareId", shareId).toString()
+
+    companion object {
+        /** The draft [toJson] wrote, without the files that are gone since. */
+        fun fromJson(json: String): Draft {
+            val o = JSONObject(json)
+            fun strings(key: String) = o.getJSONArray(key).let { a -> (0 until a.length()).map { a.getString(it) } }
+            fun files(key: String) = strings(key).map { File(it) }.filter { it.isFile }
+            return Draft(o.getString("title"), o.getString("text"), files("pictures"), files("books"),
+                strings("refused"), strings("unreadable"), o.getLong("shareId"))
+        }
+    }
+}
+
+/** Keeps the draft over a rotation or a light/dark switch. `file` is its copy for when Android ends the app. */
+class DraftModel : ViewModel() {
+    var draft by mutableStateOf(Draft())
+    var file: File? = null
+
+    /** The screen was closed for good: a note still on its way has no form to go back to. */
+    @Volatile var closed = false
+
+    fun update(new: Draft) {
+        draft = new
+        if (new == Draft()) file?.delete()  // sent while the app was in the background: it must not come back
+    }
+}
+
+private const val DRAFT_FILE = "draft_file"
+private const val MONTH_MS = 30L * 24 * 60 * 60 * 1000
 
 private val PICTURE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "bmp", "webp")
 
@@ -71,17 +112,29 @@ fun shareFolderFor(name: String): String? = when (name.substringAfterLast('.', "
 }
 
 class MainActivity : ComponentActivity() {
-    private var draft by mutableStateOf(Draft())
+    private val model: DraftModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Dark status bar icons on the light theme and light ones on the dark, so the clock stays visible.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        draft = readShare(intent) ?: Draft()
+        if (model.file == null) {
+            val drafts = File(filesDir, "drafts").apply { mkdirs() }
+            // Pictures and drafts nobody came back for.
+            val old = System.currentTimeMillis() - MONTH_MS
+            File(cacheDir, "shared").listFiles()?.forEach { if (it.lastModified() < old) it.deleteRecursively() }
+            val saved = savedInstanceState?.getString(DRAFT_FILE)
+            val file = File(drafts, saved ?: "${UUID.randomUUID()}.json")
+            drafts.listFiles()?.forEach { if (it != file && it.lastModified() < old) it.delete() }
+            model.file = file
+            // The intent of a screen that comes back was read the first time.
+            model.draft = (if (savedInstanceState == null) readShare(intent)
+            else runCatching { Draft.fromJson(file.readText()) }.getOrNull()) ?: Draft()
+        }
         setContent {
             VaultInkTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    App(draft) { draft = it }
+                    App(model.draft, isClosed = { model.closed }) { model.update(it) }
                 }
             }
         }
@@ -89,11 +142,31 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        readShare(intent)?.let { draft = it }
+        setIntent(intent)
+        readShare(intent)?.let { model.draft = it }
+    }
+
+    // The draft goes to a file, since a long note doesn't fit in the saved state.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val file = model.file ?: return
+        if (model.draft == Draft()) file.delete()
+        else runCatching { file.writeText(model.draft.toJson()) }
+        outState.putString(DRAFT_FILE, file.name)
+    }
+
+    // Closed for good. When Android only takes the screen away to save memory, the file stays for its return.
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) {
+            model.closed = true
+            model.file?.delete()
+        }
     }
 
     private fun readShare(intent: Intent?): Draft? {
-        if (intent == null) return null
+        // Opened again from Recents: that share was read long ago.
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
         val uris = mutableListOf<Uri>()
         when (intent.action) {
             Intent.ACTION_SEND ->
@@ -104,13 +177,15 @@ class MainActivity : ComponentActivity() {
         }
         val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
-        val title = subject.ifBlank { text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(60) }
+        val title = subject.ifBlank { text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().cut(60) }
         val unreadable = mutableListOf<String>()
-        val files = uris.mapNotNull { uri -> copyToCache(uri) ?: null.also { unreadable.add(displayName(uri)) } }
+        val shareId = System.currentTimeMillis()
+        val dir = File(cacheDir, "shared/$shareId")
+        val files = uris.mapNotNull { uri -> copyToCache(uri, dir) ?: null.also { unreadable.add(displayName(uri)) } }
         val (books, others) = files.partition { shareFolderFor(it.name) != null }
         val (pictures, refused) = others.partition { it.extension.lowercase() in PICTURE_EXTENSIONS || it.extension.isEmpty() }
         refused.forEach { it.delete() }
-        return Draft(DeviceClient.safeName(title), text, pictures, books, refused.map { it.name }, unreadable)
+        return Draft(DeviceClient.safeName(title), text, pictures, books, refused.map { it.name }, unreadable, shareId)
     }
 
     private fun displayName(uri: Uri): String = runCatching {
@@ -120,13 +195,13 @@ class MainActivity : ComponentActivity() {
     }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: uri.toString()
 
     // The sharing app's permission ends with this intent: copy the picture now.
-    private fun copyToCache(uri: Uri): File? = runCatching {
+    private fun copyToCache(uri: Uri, dir: File): File? = runCatching {
         var name = "picture.jpg"
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) name = c.getString(0) ?: name
         }
-        val dir = File(cacheDir, "shared").apply { mkdirs() }
-        val file = File(dir, DeviceClient.safeName(name).ifEmpty { "picture.jpg" })
+        dir.mkdirs()
+        val file = DeviceClient.freeFile(dir, DeviceClient.safeFileName(name).ifEmpty { "picture.jpg" })
         contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
         file
     }.getOrNull()
@@ -134,15 +209,21 @@ class MainActivity : ComponentActivity() {
 
 internal fun prefs(context: Context) = context.getSharedPreferences("vaultink", Context.MODE_PRIVATE)
 
+// A note is on its way. Outside the screen, because a send goes on while a rotation makes a new one.
+private var sendingNote by mutableStateOf(false)
+
+// The same for shared books: a second send of the same file would leave two copies on the reader.
+private var sendingBooks by mutableStateOf(false)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteScreen(client: DeviceClient?, draft: Draft, onDraft: (Draft) -> Unit, onOutbox: () -> Unit) {
+fun NoteScreen(client: DeviceClient?, draft: Draft, isClosed: () -> Boolean, onDraft: (Draft) -> Unit,
+               onOutbox: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var vaults by remember { mutableStateOf<List<String>?>(null) }
-    var vault by remember { mutableStateOf(prefs(context).getString("vault", "") ?: "") }
-    var folder by remember { mutableStateOf(prefs(context).getString("folder", "Inbox") ?: "Inbox") }
-    var busy by remember { mutableStateOf(false) }
+    var vault by rememberSaveable { mutableStateOf(prefs(context).getString("vault", "") ?: "") }
+    var folder by rememberSaveable { mutableStateOf(prefs(context).getString("folder", "Inbox") ?: "Inbox") }
     var message by remember { mutableStateOf("") }
     // A listing that failed is an error with a way to ask again, never "no vaults".
     var vaultsError by remember { mutableStateOf("") }
@@ -189,12 +270,12 @@ fun NoteScreen(client: DeviceClient?, draft: Draft, onDraft: (Draft) -> Unit, on
     OutlinedTextField(draft.text, { onDraft(draft.copy(text = it)) }, label = { Text(stringResource(R.string.text)) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp))
     if (draft.pictures.isNotEmpty()) Text(pluralStringResource(R.plurals.pictures, draft.pictures.size, draft.pictures.size))
-    Button(enabled = !busy, onClick = {
+    Button(enabled = !sendingNote, onClick = {
         val title = DeviceClient.safeName(draft.title)
         if (title.isEmpty()) { message = context.getString(R.string.need_title); return@Button }
-        busy = true
         message = context.getString(R.string.sending)
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            sendingNote = true
             // Keeps the note (and its pictures) on the phone until the reader is found.
             fun keep(): String {
                 Outbox.addNote(context, vault, ReaderApi.noteFolder(folder), title, draft.text, draft.pictures)
@@ -203,31 +284,39 @@ fun NoteScreen(client: DeviceClient?, draft: Draft, onDraft: (Draft) -> Unit, on
                 onOutbox()
                 return context.getString(R.string.outbox_kept)
             }
-            message = withContext(Dispatchers.IO) {
-                if (client == null) return@withContext keep()
-                runCatching {
-                    val vaultPath = "/Vaults/$vault"
-                    if (!ReaderApi.isVaultName(vault)) throw IllegalArgumentException(vault)
-                    val notePath = "$vaultPath/" + ReaderApi.noteFolder(folder)
-                    client.ensureFolder(notePath)
-                    // Pictures first, so the note links the names they were saved under.
-                    val links = StringBuilder()
-                    if (draft.pictures.isNotEmpty()) {
-                        client.ensureFolder("$vaultPath/attachments")
-                        for (p in draft.pictures) {
-                            val saved = client.upload("$vaultPath/attachments", p.name, p, "application/octet-stream")
-                            links.append("\n![[").append(saved).append("]]")
+            try {
+                message = withContext(Dispatchers.IO) {
+                    if (client == null) return@withContext keep()
+                    runCatching {
+                        val vaultPath = "/Vaults/$vault"
+                        if (!ReaderApi.isVaultName(vault)) throw IllegalArgumentException(vault)
+                        val notePath = "$vaultPath/" + ReaderApi.noteFolder(folder)
+                        client.ensureFolder(notePath)
+                        // Pictures first, so the note links the names they were saved under.
+                        val links = StringBuilder()
+                        if (draft.pictures.isNotEmpty()) {
+                            client.ensureFolder("$vaultPath/attachments")
+                            for (p in draft.pictures) {
+                                val saved = client.upload("$vaultPath/attachments", p.name, p, "application/octet-stream")
+                                links.append("\n![[").append(saved).append("]]")
+                            }
                         }
+                        val body = Outbox.noteBody(title, draft.text, links.toString())
+                        val saved = client.upload(notePath, "$title.md", body.toByteArray(), "text/markdown")
+                        prefs(context).edit().putString("vault", vault).putString("folder", folder).apply()
+                        draft.pictures.forEach { it.delete() }
+                        onDraft(Draft())
+                        context.getString(R.string.sent, saved)
+                    }.getOrElse {
+                        // A note the reader refuses stays in the form: kept in the outbox it would be refused again.
+                        // With the form gone, the outbox is the only place left for it.
+                        if (it is java.io.IOException && (it !is DeviceClient.Refused || isClosed())) keep()
+                        else context.getString(R.string.send_failed, it.message ?: "")
                     }
-                    val body = Outbox.noteBody(title, draft.text, links.toString())
-                    val saved = client.upload(notePath, "$title.md", body.toByteArray(), "text/markdown")
-                    prefs(context).edit().putString("vault", vault).putString("folder", folder).apply()
-                    draft.pictures.forEach { it.delete() }
-                    onDraft(Draft())
-                    context.getString(R.string.sent, saved)
-                }.getOrElse { if (it is java.io.IOException) keep() else context.getString(R.string.send_failed, it.message ?: "") }
+                }
+            } finally {
+                sendingNote = false
             }
-            busy = false
         }
     }) { Text(stringResource(R.string.send)) }
     if (message.isNotEmpty()) Text(message)
@@ -292,17 +381,19 @@ fun ShareBooksDialog(client: DeviceClient, books: List<File>, refused: List<Stri
     val scope = rememberCoroutineScope()
     val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var progress by remember { mutableStateOf<Float?>(null) }
-    var messages by remember { mutableStateOf(emptyList<String>()) }
+    // Kept over a rotation, so books already sent aren't offered again.
+    var messages by rememberSaveable(books) { mutableStateOf(emptyList<String>()) }
     var busy by remember { mutableStateOf(false) }
-    var sent by remember { mutableStateOf(false) }
+    var sent by rememberSaveable(books) { mutableStateOf(false) }
+    val sizes = remember(books) { books.map { it.length() } }
     // Closed in the middle of an upload (the screen went away): the upload is over for the caller too.
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (busy) onBusy(false) } }
     AlertDialog(
-        onDismissRequest = { if (!busy) onDone() },
+        onDismissRequest = { if (!sendingBooks) onDone() },
         title = { Text(stringResource(R.string.share_books_title, books.size)) },
         text = {
             Column {
-                books.forEach { Text("${it.name}  (${sizeText(it.length())})") }
+                books.forEachIndexed { i, it -> Text("${it.name}  (${sizeText(sizes[i])})") }
                 if (refused.isNotEmpty()) {
                     Text(stringResource(R.string.share_refused, refused.joinToString(", ")), Modifier.padding(top = 8.dp))
                 }
@@ -315,36 +406,44 @@ fun ShareBooksDialog(client: DeviceClient, books: List<File>, refused: List<Stri
         },
         confirmButton = {
             if (books.isNotEmpty() && !sent) {
-                TextButton(enabled = !busy, onClick = {
-                    busy = true
-                    onBusy(true)
-                    scope.launch {
-                        val results = mutableListOf<String>()
-                        books.forEachIndexed { i, book ->
-                            val folder = shareFolderFor(book.name) ?: return@forEachIndexed
-                            results += withContext(Dispatchers.IO) {
-                                runCatching {
-                                    client.ensureFolder(folder)
-                                    client.upload(folder, book.name, book.length(), { book.inputStream() }) { done, total ->
-                                        if (total > 0) main.post { progress = (i + done.toFloat() / total) / books.size }
-                                    }
-                                }.fold({ context.getString(R.string.share_sent, it, folder.trim('/')) }, {
-                                    // Not lost: the outbox sends it when the reader is back.
-                                    Outbox.addFile(context, folder, book)
-                                    main.post { onKept() }
-                                    context.getString(R.string.outbox_file_kept, book.name)
-                                })
+                TextButton(enabled = !sendingBooks, onClick = {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        sendingBooks = true
+                        busy = true
+                        onBusy(true)
+                        try {
+                            val results = mutableListOf<String>()
+                            books.forEachIndexed { i, book ->
+                                val folder = shareFolderFor(book.name) ?: return@forEachIndexed
+                                // Sent or kept already, by a screen that a rotation closed in the middle.
+                                if (!book.isFile) return@forEachIndexed
+                                results += withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        client.ensureFolder(folder)
+                                        client.upload(folder, book.name, book.length(), { book.inputStream() }) { done, total ->
+                                            if (total > 0) main.post { progress = (i + done.toFloat() / total) / books.size }
+                                        }.also { book.delete() }
+                                    }.fold({ context.getString(R.string.share_sent, it, folder.trim('/')) }, {
+                                        // Not lost: the outbox sends it when the reader is back.
+                                        if (Outbox.addFile(context, folder, book)) {
+                                            main.post { onKept() }
+                                            context.getString(R.string.outbox_file_kept, book.name)
+                                        } else context.getString(R.string.comics_send_failed, it.message ?: book.name)
+                                    })
+                                }
+                                messages = results.toList()
                             }
-                            messages = results.toList()
+                            busy = false
+                            onBusy(false)
+                            sent = true
+                        } finally {
+                            sendingBooks = false
                         }
-                        busy = false
-                        onBusy(false)
-                        sent = true
                     }
                 }) { Text(stringResource(R.string.comics_send)) }
             }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDone) { Text(stringResource(R.string.close)) } },
+        dismissButton = { TextButton(enabled = !sendingBooks, onClick = onDone) { Text(stringResource(R.string.close)) } },
     )
 }
 

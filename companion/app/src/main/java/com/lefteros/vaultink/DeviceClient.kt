@@ -178,9 +178,9 @@ class DeviceClient(host: String) {
                 .addFormDataPart("file", candidate, body()).build()
             val (code, text) = call(Request.Builder().url(url("upload", "path" to folder)).post(form).build())
             if (code == 200) return candidate
-            if (!text.contains("already exists")) throw IOException(text.ifBlank { "HTTP $code" })
+            if (!text.contains("already exists")) throw Refused(text.ifBlank { "HTTP $code" })
         }
-        throw IOException("too many notes named $name")
+        throw Refused("too many notes named $name")
     }
 
     fun settings(): List<Setting> {
@@ -317,6 +317,28 @@ class DeviceClient(host: String) {
 
         /** A name the SD card and Obsidian both accept. */
         fun safeName(title: String): String =
-            title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().trimStart('.').take(100).trim()
+            title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim()
+                .trimStart { it == '.' || it.isWhitespace() }.cut(100).trim()
+
+        /** [safeName] for a whole file name: a long one is cut before its extension, which stays. */
+        fun safeFileName(name: String): String {
+            val dot = name.lastIndexOf('.')
+            val ext = name.substring(dot + 1)
+            if (dot < 0 || !ext.matches(Regex("[A-Za-z0-9]{1,10}"))) return safeName(name)
+            val base = safeName(name.substring(0, dot)).cut(99 - ext.length).trim()
+            return if (base.isEmpty()) safeName(name) else "$base.$ext"
+        }
+
+        /** `dir`/`wanted`, or with `-2`, `-3`, ... before the extension while that name is taken. */
+        fun freeFile(dir: File, wanted: String): File {
+            var f = File(dir, wanted)
+            val dot = wanted.lastIndexOf('.').let { if (it > 0) it else wanted.length }
+            var n = 2
+            while (f.exists()) f = File(dir, wanted.substring(0, dot) + "-${n++}" + wanted.substring(dot))
+            return f
+        }
     }
 }
+
+/** The first `n` characters, without half an emoji at the end. */
+internal fun String.cut(n: Int): String = take(n).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }

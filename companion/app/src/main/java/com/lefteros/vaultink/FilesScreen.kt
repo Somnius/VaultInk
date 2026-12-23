@@ -148,9 +148,23 @@ fun FilesScreen(client: DeviceClient) {
                     val label = context.getString(R.string.uploading, name, i + 1, uris.size)
                     transfer = Transfer(label, if (size > 0) 0f else null)
                     runCatching {
-                        client.upload(folder, DeviceClient.safeName(name).ifEmpty { "file" }, size,
-                            { context.contentResolver.openInputStream(uri)!! }) { done, total ->
-                            transfer = Transfer(label, if (total > 0) done.toFloat() / total else null)
+                        var length = size
+                        var open: () -> java.io.InputStream = { context.contentResolver.openInputStream(uri)!! }
+                        var copy: java.io.File? = null
+                        try {
+                            if (length <= 0) {
+                                // The picker didn't say how big it is: the reader needs a body with a length, so copy it first.
+                                val file = java.io.File.createTempFile("upload", null, context.cacheDir)
+                                copy = file
+                                open().use { input -> file.outputStream().use { input.copyTo(it) } }
+                                length = file.length()
+                                open = { file.inputStream() }
+                            }
+                            client.upload(folder, DeviceClient.safeFileName(name).ifEmpty { "file" }, length, open) { done, total ->
+                                transfer = Transfer(label, if (total > 0) done.toFloat() / total else null)
+                            }
+                        } finally {
+                            copy?.delete()
                         }
                     }.onSuccess { sent++ }.onFailure { failure = it.message ?: "" }
                 }
@@ -275,11 +289,12 @@ fun FilesScreen(client: DeviceClient) {
 
     val t = target
     when (dialog) {
-        "mkdir" -> NameDialog(stringResource(R.string.new_folder), "", onDismiss = { dialog = null }) { name ->
+        "mkdir" -> NameDialog(stringResource(R.string.new_folder), "", DeviceClient::safeName, onDismiss = { dialog = null }) { name ->
             dialog = null
             act(R.string.folder_made) { client.mkdir(dir, name) }
         }
-        "rename" -> if (t != null) NameDialog(stringResource(R.string.rename), t.name, onDismiss = { dialog = null }) { name ->
+        "rename" -> if (t != null) NameDialog(stringResource(R.string.rename), t.name, DeviceClient::safeFileName,
+            onDismiss = { dialog = null }) { name ->
             dialog = null
             act(R.string.renamed) { client.rename(child(dir, t.name), name) }
         }
@@ -302,9 +317,10 @@ fun FilesScreen(client: DeviceClient) {
 }
 
 @Composable
-private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+private fun NameDialog(title: String, initial: String, cleaned: (String) -> String, onDismiss: () -> Unit,
+                       onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
-    val clean = DeviceClient.safeName(name)
+    val clean = cleaned(name)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },

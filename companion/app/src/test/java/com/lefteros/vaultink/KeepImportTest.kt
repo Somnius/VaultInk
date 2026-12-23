@@ -126,4 +126,11 @@ class KeepImportTest {
         assertFalse(c.markdown.contains("created:"))
         assertEquals("---\nsource: keep\n---\n\n# T\n\nx\n", c.markdown)
     }
+
+    @Test
+    fun aLongTitleIsNotCutInsideAnEmoji() {
+        val title = "a".repeat(59) + "\uD83D\uDE00"
+        val c = KeepImport.convert(KeepImport.parse("{\"title\":\"$title\",\"textContent\":\"x\"}")!!)
+        assertEquals("a".repeat(59) + ".md", c.fileName)
+    }
 }

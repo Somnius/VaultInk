@@ -103,13 +103,13 @@ object KeepImport {
         }
         // A date first keeps the folder sorted by time and tells two "Shopping" notes apart.
         val prefix = fileDate(if (note.createdUsec > 0) note.createdUsec else note.editedUsec)
-        val name = safeName(heading).take(60).trim().ifEmpty { "Note" }
+        val name = safeName(heading).cut(60).trim().ifEmpty { "Note" }
         return Converted(if (prefix.isEmpty()) "$name.md" else "$prefix $name.md", sb.toString())
     }
 
     private fun firstLine(note: Note): String =
-        note.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(60)
-            ?: note.items.firstOrNull()?.first?.trim()?.take(60) ?: ""
+        note.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.cut(60)
+            ?: note.items.firstOrNull()?.first?.trim()?.cut(60) ?: ""
 
     /** Characters FAT and Obsidian refuse, and '#' (a tag in Obsidian's link syntax), become spaces. */
     fun safeName(title: String): String =
