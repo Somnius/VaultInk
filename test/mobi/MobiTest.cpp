@@ -352,6 +352,30 @@ TEST(MobiOpen, RejectsNonMobiAndBadHeaders) {
   EXPECT_EQ(mobi::open(readerFor(badLen), info), mobi::Status::BadHeader);
 }
 
+// Sizes near 2^32: added to an offset they wrap round to something small.
+TEST(MobiOpen, SizesThatWrapAreRefused) {
+  Fixture f;
+  f.html = "<p>x</p>";
+  const Bytes file = buildMobi(f);
+  const uint32_t rec0At = (file[78] << 24) | (file[79] << 16) | (file[80] << 8) | file[81];
+  mobi::Info info;
+  // The first EXTH record (the author) and the one after it are not read; the full name stays the title.
+  Bytes badExth = file;
+  put32(badExth, rec0At + 16 + 0xE8 + 12 + 4, 0xFFFFFF00);
+  ASSERT_EQ(mobi::open(readerFor(badExth), info), mobi::Status::Ok);
+  EXPECT_EQ(info.author, "");
+  EXPECT_EQ(info.title, "Full Name Fixture Title");
+  // The full name, with no EXTH to give a title.
+  for (const auto& [offset, length] : {std::pair{0xFFFFFFF0u, 0x20u}, std::pair{0x10u, 0xFFFFFFF0u}}) {
+    Bytes badName = file;
+    put32(badName, rec0At + 16 + 0x44, offset);
+    put32(badName, rec0At + 16 + 0x48, length);
+    put32(badName, rec0At + 16 + 0x70, 0);
+    ASSERT_EQ(mobi::open(readerFor(badName), info), mobi::Status::Ok);
+    EXPECT_EQ(info.title, "");
+  }
+}
+
 TEST(MobiOpen, HybridKf8FlagSeen) {
   Fixture f;
   f.html = "<p>x</p>";
@@ -415,6 +439,49 @@ TEST(MobiStream, PlainPalmDocText) {
   const std::string doc = streamOf(buildMobi(f), &status);
   ASSERT_EQ(status, mobi::Status::Ok);
   EXPECT_EQ(body(doc), "<p>Line one &amp; &lt;two&gt;<br />\nLine two</p>");
+}
+
+// What expat would stop at never reaches the page: stray bytes, control characters, a broken title.
+TEST(MobiStream, BadBytesAreRepaired) {
+  Fixture f;
+  f.compression = mobi::COMPRESSION_NONE;
+  f.title = "T\xE9\x01";
+  f.html = std::string(
+      "<p>caf\xE9 a\0b\x01"
+      "c \xCE\xB1</p>",
+      21);
+  mobi::Status status;
+  std::string doc = streamOf(buildMobi(f), &status);
+  EXPECT_EQ(status, mobi::Status::Ok);
+  EXPECT_EQ(body(doc), "<p>caf\xC3\xA9 abc \xCE\xB1</p>");
+  EXPECT_NE(doc.find("<title>T\xC3\xA9</title>"), std::string::npos) << doc;
+  // The same for a Windows-1252 book and for plain text.
+  f.encoding = mobi::ENCODING_CP1252;
+  f.html = std::string(
+      "<p>caf\xE9 a\0b\x01\x81"
+      "c</p>",
+      18);
+  EXPECT_EQ(body(streamOf(buildMobi(f))), "<p>caf\xC3\xA9 abc</p>");
+  f.mobiHeader = false;
+  f.html = std::string(
+      "a\0b & \x93"
+      "c\nd",
+      10);
+  EXPECT_EQ(body(streamOf(buildMobi(f))),
+            "<p>ab &amp; \xE2\x80\x9C"
+            "c<br />\nd</p>");
+}
+
+TEST(MobiStream, ACharacterSplitBetweenRecordsIsWhole) {
+  Fixture f;
+  f.compression = mobi::COMPRESSION_NONE;
+  f.html = "<p>";
+  for (int i = 0; i < 1500; i++) f.html += "\xE2\x82\xAC";
+  f.html += "</p>";
+  for (size_t size = 1000; size < 1003; size++) {
+    f.recordSize = size;
+    EXPECT_EQ(body(streamOf(buildMobi(f))), f.html) << size;
+  }
 }
 
 TEST(MobiStream, ImagesThroughResolver) {
@@ -737,7 +804,8 @@ TEST(HtmlFilter, ClosesUnclosedParagraphsAndItems) {
 TEST(HtmlFilter, DropsUnknownTagsAndAttributes) {
   EXPECT_EQ(filterOnly("<p class=x id=\"y\">text</p>"), "<p>text</p>");
   EXPECT_EQ(filterOnly("<guide><reference title=a/></guide><p>t</p>"), "<p>t</p>");
-  EXPECT_EQ(filterOnly("<a href=\"#x\" filepos=0000012345>link</a>"), "<span>link</span>");
+  EXPECT_EQ(filterOnly("<a href=\"#x\" filepos=0000012345>link</a>"), "link");
+  EXPECT_EQ(filterOnly("<font><a href=x>link</a> on</font>"), "<span>link on</span>");
   EXPECT_EQ(filterOnly("<font size=3 color=red>f</font>"), "<span>f</span>");
   EXPECT_EQ(filterOnly("<center>c</center>"), "<div>c</div>");
   EXPECT_EQ(filterOnly("<p align=center>c</p><p align=\"RIGHT\">r</p>"),
@@ -765,9 +833,30 @@ TEST(HtmlFilter, NewerBlockTagsBecomeDivs) {
   EXPECT_EQ(filterOnly("<del>x</del><cite>y</cite>"), "<s>x</s><em>y</em>");
 }
 
+// HTML lets </dt>, </dd>, </td> and </tr> be left out: the next one closes the one before.
+TEST(HtmlFilter, UnclosedItemsCellsAndLinksDoNotNest) {
+  EXPECT_EQ(filterOnly("<dl><dt>a<dd>b<dt>c<dd><p>d</dl>e"),
+            "<div><div>a</div><div>b</div><div>c</div><div><p>d</p></div></div>e");
+  EXPECT_EQ(filterOnly("<dl><dt>a<dd><dl><dt>b<dd>c</dl>d<dt>e</dl>"),
+            "<div><div>a</div><div><div><div>b</div><div>c</div></div>d</div><div>e</div></div>");
+  EXPECT_EQ(filterOnly("<dl><dt>a<dd>b</dd></dt>c</dl>"), "<div><div>a</div><div>b</div>c</div>");
+  EXPECT_EQ(filterOnly("<table><tr><th>a<td>b<tr><td>c<table><tr><td>d</table>e<td>f</table>g"),
+            "<table><tr><th>a</th><td>b</td></tr><tr><td>c<table><tr><td>d</td></tr></table>e</td><td>f</td></tr>"
+            "</table>g");
+  std::string in, want;
+  for (int i = 0; i < 40; i++) {
+    in += "<a name=n><p>par</p><dl><dt>t<dd>d</dl>";
+    want += "<p>par</p><div><div>t</div><div>d</div></div>";
+  }
+  EXPECT_EQ(filterOnly(in + "<h2>end</h2>"), want + "<h2>end</h2>");
+}
+
 TEST(HtmlFilter, EntitiesAndBareAmpersands) {
   EXPECT_EQ(filterOnly("a &amp; b &lt; c &gt; d"), "a &amp; b &lt; c &gt; d");
   EXPECT_EQ(filterOnly("Tom & Jerry"), "Tom &amp; Jerry");
+  // longer than any entity: every character is kept
+  EXPECT_EQ(filterOnly("?a=1&sessionidentifier=5"), "?a=1&amp;sessionidentifier=5");
+  EXPECT_EQ(filterOnly("&abcdefghijk; &abcdefghijkl; x"), "&amp;abcdefghijk; &amp;abcdefghijkl; x");
   EXPECT_EQ(filterOnly("AT&T; x"), "AT&amp;T; x");
   EXPECT_EQ(filterOnly("&nbsp;&mdash;&eacute;"), "\xC2\xA0\xE2\x80\x94\xC3\xA9");
   EXPECT_EQ(filterOnly("&#169; &#x2014; &#147;"), "&#169; &#x2014; \xE2\x80\x9C");

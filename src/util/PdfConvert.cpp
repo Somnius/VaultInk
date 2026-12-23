@@ -14,6 +14,7 @@
 #include <sdkconfig.h>  // the device's build settings; the simulator has none
 #endif
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <new>
@@ -38,20 +39,37 @@ std::string baseName(const std::string& path) {
   return name.empty() ? std::string("PDF") : name;
 }
 
-// The inflater for the PDF library: zlib-wrapped data into a string, up to a limit.
-bool inflateZlib(const uint8_t* in, size_t len, std::string& out, size_t maxOut) {
+// The inflater for the PDF library: zlib-wrapped data into a string, up to a limit. `noMemory` tells
+// a failure for lack of memory from bad data.
+bool inflateZlib(const uint8_t* in, size_t len, std::string& out, size_t maxOut, bool& noMemory) {
+  noMemory = false;
   out.clear();
   InflateStream stream;
-  if (!stream.init(true)) return false;
+  if (!stream.init(true)) {
+    noMemory = true;
+    return false;
+  }
   stream.setSource(in, len);
   stream.setZlibWrapped();
   // Not on the stack: this runs under the PDF reader's nested frames, on the 24 KB loop task.
   constexpr size_t BUFFER_BYTES = 4096;
   const std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[BUFFER_BYTES]);
-  if (!buffer) return false;
+  if (!buffer) {
+    noMemory = true;
+    return false;
+  }
   while (true) {
     size_t produced = 0;
     const auto status = stream.readAtMost(buffer.get(), BUFFER_BYTES, &produced);
+    if (out.size() + produced > out.capacity()) {
+      // The string at least doubles when it grows; a block that isn't there is a reset in this build.
+      const size_t need = std::max(2 * out.capacity(), out.size() + produced);
+      constexpr size_t SPARE = 16 * 1024;
+      if (need > SPARE && heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < need + SPARE) {
+        noMemory = true;
+        return false;
+      }
+    }
     out.append(reinterpret_cast<const char*>(buffer.get()), produced);
     if (out.size() > maxOut) return false;
     if (status == InflateStream::Status::Done) return true;
@@ -78,8 +96,9 @@ Status ensureText(const GfxRenderer& renderer, const std::string& pdfPath, std::
   const std::string dir = directoryFor(pdfPath);
   const std::string stampPath = dir + "/stamp.txt";
   // The stamp also carries the converter's version: the text with style marks (0.73.0) replaces what 0.72.5 and
-  // earlier wrote, so a book converted before is converted again the next time it is opened.
-  constexpr uint64_t CONVERTER_VERSION = 0x0300000000000000ULL;
+  // earlier wrote, and version 4 adds the text after inline images, ligatures and Mac encodings, so a book converted
+  // before is converted again the next time it is opened.
+  constexpr uint64_t CONVERTER_VERSION = 0x0400000000000000ULL;
   const uint64_t fileStamp = vaultfiles::sdFs().stamp(pdfPath);
   const uint64_t stamp = fileStamp == 0 ? 0 : fileStamp ^ CONVERTER_VERSION;
   uint64_t stored = 0;
@@ -121,11 +140,17 @@ Status ensureText(const GfxRenderer& renderer, const std::string& pdfPath, std::
   // The memory guard: the library drops what it can read again when the internal heap is nearly used up, and stops
   // (Status::OutOfMemory) before an allocation fails, which in this build is a reset.
   limits.freeMemory = [] { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); };
+  limits.largestBlock = [] { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); };
+  bool inflateNoMemory = false;
+  limits.inflateOutOfMemory = &inflateNoMemory;
   const size_t heapBefore = limits.freeMemory();
   // cppcheck-suppress unusedVariable
   const SmallBlocksInPsram smallBlocks;  // its constructor and destructor are the point
   const bool opened = pdf::extractText(
-      src, inflateZlib,
+      src,
+      [&inflateNoMemory](const uint8_t* in, size_t len, std::string& inflated, size_t maxOut) {
+        return inflateZlib(in, len, inflated, maxOut, inflateNoMemory);
+      },
       [&](size_t page, size_t pages, const std::string& text) {
         delay(1);  // a long file takes a while; let the other tasks run
         if (!text.empty()) {

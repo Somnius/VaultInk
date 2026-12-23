@@ -42,7 +42,7 @@
 
 namespace chm {
 
-inline constexpr const char* CACHE_VERSION_TAG = "<!-- CHM_CACHE_VERSION: 1 -->";
+inline constexpr const char* CACHE_VERSION_TAG = "<!-- CHM_CACHE_VERSION: 2 -->";
 inline constexpr uint32_t MAX_FILE_SIZE = 1024u * 1024 * 1024;
 inline constexpr uint32_t MAX_CHUNK_SIZE = 16384;
 inline constexpr uint32_t MAX_DIR_CHUNKS = 16384;

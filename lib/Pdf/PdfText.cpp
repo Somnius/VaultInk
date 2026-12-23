@@ -456,7 +456,8 @@ class Doc {
       return false;
     }
     if (firstTrailer.get("Encrypt") && !setupEncryption(firstTrailer)) {
-      result.encrypted = true;
+      result.outOfMemory = stop;
+      result.encrypted = !stop;
       return false;
     }
     return true;
@@ -503,6 +504,21 @@ class Doc {
     dropCache();
     if (limits.freeMemory() < limits.minFreeMemory / 2) stop = true;
     return !stop;
+  }
+  // Before a block of `bytes` is allocated (Limits::largestBlock): false, and everything stops, when it does not fit
+  // with some room left. Small blocks are checkMemory()'s business.
+  bool fits(const size_t bytes) {
+    constexpr size_t SMALL = 16384;
+    constexpr size_t ROOM = 16384;
+    if (bytes <= SMALL || !limits.largestBlock || limits.largestBlock() >= bytes + ROOM) return true;
+    dropCache();
+    if (limits.largestBlock() >= bytes + ROOM) return true;
+    stop = true;
+    return false;
+  }
+  // The same for a string about to hold `size` bytes: it at least doubles when it grows.
+  bool fits(const std::string& s, const size_t size) {
+    return size <= s.capacity() || fits(std::max(size, 2 * s.capacity()));
   }
   bool memoryLow() const { return limits.freeMemory && limits.freeMemory() < limits.minFreeMemory; }
   bool stopped() const { return stop; }
@@ -552,7 +568,8 @@ class Doc {
       }
     }
     const bool xrefStream = stream.d.count("Type") && stream.d.at("Type").s == "XRef";
-    if (encrypted && !xrefStream && stream.objNum != encryptNum && !decryptBytes(stream.objNum, stream.gen, raw)) {
+    if (encrypted && !xrefStream && stream.objNum != encryptNum &&
+        ((aes && !fits(raw.size())) || !decryptBytes(stream.objNum, stream.gen, raw))) {
       return false;
     }
     std::vector<std::string> filters;
@@ -587,6 +604,7 @@ class Doc {
       if (filters[f] != "FlateDecode" && filters[f] != "Fl") return false;
       std::string inflated;
       if (!inflate(reinterpret_cast<const uint8_t*>(data.data()), data.size(), inflated, limits.maxStreamBytes)) {
+        if (limits.inflateOutOfMemory && *limits.inflateOutOfMemory) stop = true;
         return false;
       }
       data = std::move(inflated);
@@ -599,7 +617,7 @@ class Doc {
           const int columns = cols.isNum() ? static_cast<int>(std::clamp(cols.num(), 1.0, 1048576.0)) : 1;
           const int pixelBytes = std::max(1, (colors.isNum() ? static_cast<int>(colors.num()) : 1) *
                                                  (bpc.isNum() ? static_cast<int>(bpc.num()) : 8) / 8);
-          if (!pngPredictor(data, columns * pixelBytes, pixelBytes)) return false;
+          if (!fits(data.size()) || !pngPredictor(data, columns * pixelBytes, pixelBytes)) return false;
         }
       }
     }
@@ -833,7 +851,12 @@ class Doc {
 
   // An entry of the section being read. More than a million objects is no book the reader can hold.
   void addXref(const uint32_t num, const XEntry::Kind kind, const uint64_t offset) {
-    if (xref.size() >= 1000000) return;
+    if (stop || xref.size() >= 1000000) return;
+    if (xref.size() == xref.capacity()) {
+      const size_t capacity = xref.capacity() + std::max<size_t>(1024, xref.capacity() / 4);
+      if (!fits(capacity * sizeof(XEntry))) return;
+      xref.reserve(capacity);
+    }
     XEntry e;
     e.kind = kind;
     e.num = num;
@@ -842,7 +865,7 @@ class Doc {
   }
 
   bool readRange(uint64_t offset, size_t len, std::string& out) {
-    if (offset > src.size || len > src.size - offset) return false;
+    if (offset > src.size || len > src.size - offset || !fits(out, len)) return false;
     out.resize(len);
     return len == 0 || src.read(offset, reinterpret_cast<uint8_t*>(&out[0]), len);
   }
@@ -853,7 +876,7 @@ class Doc {
     uint64_t at = pos;
     while (at < src.size && out.size() <= limits.maxStreamBytes) {
       const size_t n = static_cast<size_t>(std::min<uint64_t>(16384, src.size - at));
-      if (!readRange(at, n, chunk)) return false;
+      if (!readRange(at, n, chunk) || !fits(out, out.size() + n)) return false;
       out += chunk;
       const size_t e = out.find("endstream");
       if (e != std::string::npos) {
@@ -1101,6 +1124,7 @@ class Doc {
         std::string entry;
         if (!readRange(entriesAt + static_cast<uint64_t>(k) * 20, 20, entry)) return false;
         const uint32_t num = static_cast<uint32_t>(startObj.i + k);
+        if (stop) return false;
         if (entry[17] == 'n') {
           addXref(num, XEntry::InFile, std::strtoull(entry.substr(0, 10).c_str(), nullptr, 10));
         } else if (entry[17] == 'f') {
@@ -1144,6 +1168,7 @@ class Doc {
     for (const auto& [start, count] : ranges) {
       for (int64_t k = 0; k < count; ++k) {
         if (at + rowLen > data.size()) break;
+        if (stop) return false;
         const uint64_t t = w0 ? field(w0) : 1;
         const uint64_t f2 = field(w1);
         const uint64_t f3 = field(w2);
@@ -1255,6 +1280,49 @@ uint32_t winAnsi(uint8_t c) {
   return c >= 0x80 && c < 0xA0 ? high[c - 0x80] : c;
 }
 
+// MacRomanEncoding: ASCII, then its own upper half (0: no character).
+uint32_t macRoman(uint8_t c) {
+  static const uint16_t high[128] = {
+      0x00C4, 0x00C5, 0x00C7, 0x00C9, 0x00D1, 0x00D6, 0x00DC, 0x00E1, 0x00E0, 0x00E2, 0x00E4, 0x00E3, 0x00E5,
+      0x00E7, 0x00E9, 0x00E8, 0x00EA, 0x00EB, 0x00ED, 0x00EC, 0x00EE, 0x00EF, 0x00F1, 0x00F3, 0x00F2, 0x00F4,
+      0x00F6, 0x00F5, 0x00FA, 0x00F9, 0x00FB, 0x00FC, 0x2020, 0x00B0, 0x00A2, 0x00A3, 0x00A7, 0x2022, 0x00B6,
+      0x00DF, 0x00AE, 0x00A9, 0x2122, 0x00B4, 0x00A8, 0x2260, 0x00C6, 0x00D8, 0x221E, 0x00B1, 0x2264, 0x2265,
+      0x00A5, 0x00B5, 0x2202, 0x2211, 0x220F, 0x03C0, 0x222B, 0x00AA, 0x00BA, 0x03A9, 0x00E6, 0x00F8, 0x00BF,
+      0x00A1, 0x00AC, 0x221A, 0x0192, 0x2248, 0x2206, 0x00AB, 0x00BB, 0x2026, 0x0020, 0x00C0, 0x00C3, 0x00D5,
+      0x0152, 0x0153, 0x2013, 0x2014, 0x201C, 0x201D, 0x2018, 0x2019, 0x00F7, 0x25CA, 0x00FF, 0x0178, 0x2044,
+      0x00A4, 0x2039, 0x203A, 0xFB01, 0xFB02, 0x2021, 0x00B7, 0x201A, 0x201E, 0x2030, 0x00C2, 0x00CA, 0x00C1,
+      0x00CB, 0x00C8, 0x00CD, 0x00CE, 0x00CF, 0x00CC, 0x00D3, 0x00D4, 0x0000, 0x00D2, 0x00DA, 0x00DB, 0x00D9,
+      0x0131, 0x02C6, 0x02DC, 0x00AF, 0x02D8, 0x02D9, 0x02DA, 0x00B8, 0x02DD, 0x02DB, 0x02C7,
+  };
+  return c >= 0x80 ? high[c - 0x80] : c;
+}
+
+// A Latin letter with an accent by its glyph name ("eacute"), or 0.
+uint32_t accentedLetter(const std::string& n) {
+  struct Accent {
+    const char* name;
+    const char* letters;
+    uint16_t accented[12];
+  };
+  static const Accent accents[] = {
+      {"grave", "AEIOUaeiou", {0xC0, 0xC8, 0xCC, 0xD2, 0xD9, 0xE0, 0xE8, 0xEC, 0xF2, 0xF9}},
+      {"acute", "AEIOUYaeiouy", {0xC1, 0xC9, 0xCD, 0xD3, 0xDA, 0xDD, 0xE1, 0xE9, 0xED, 0xF3, 0xFA, 0xFD}},
+      {"circumflex", "AEIOUaeiou", {0xC2, 0xCA, 0xCE, 0xD4, 0xDB, 0xE2, 0xEA, 0xEE, 0xF4, 0xFB}},
+      {"dieresis", "AEIOUYaeiouy", {0xC4, 0xCB, 0xCF, 0xD6, 0xDC, 0x178, 0xE4, 0xEB, 0xEF, 0xF6, 0xFC, 0xFF}},
+      {"tilde", "ANOano", {0xC3, 0xD1, 0xD5, 0xE3, 0xF1, 0xF5}},
+      {"ring", "Aa", {0xC5, 0xE5}},
+      {"cedilla", "Cc", {0xC7, 0xE7}},
+      {"slash", "Oo", {0xD8, 0xF8}},
+      {"caron", "SZsz", {0x160, 0x17D, 0x161, 0x17E}},
+  };
+  for (const Accent& accent : accents) {
+    if (n.size() < 2 || n[0] == '\0' || n.compare(1, std::string::npos, accent.name) != 0) continue;
+    const char* at = std::strchr(accent.letters, n[0]);
+    return at ? accent.accented[at - accent.letters] : 0;
+  }
+  return 0;
+}
+
 uint32_t glyphNameToUnicode(const std::string& n) {
   static const std::map<std::string, uint32_t> names = {{"space", 32},
                                                         {"exclam", 33},
@@ -1307,24 +1375,17 @@ uint32_t glyphNameToUnicode(const std::string& n) {
                                                         {"quotedblright", 0x201D},
                                                         {"bullet", 0x2022},
                                                         {"ellipsis", 0x2026},
-                                                        {"fi", 0xFB01},
-                                                        {"fl", 0xFB02},
-                                                        {"eacute", 0xE9},
-                                                        {"egrave", 0xE8},
-                                                        {"agrave", 0xE0},
-                                                        {"aacute", 0xE1},
-                                                        {"ccedilla", 0xE7},
-                                                        {"ntilde", 0xF1},
-                                                        {"odieresis", 0xF6},
-                                                        {"udieresis", 0xFC},
-                                                        {"adieresis", 0xE4},
+                                                        {"AE", 0xC6},
+                                                        {"ae", 0xE6},
+                                                        {"OE", 0x152},
+                                                        {"oe", 0x153},
+                                                        {"dotlessi", 0x131},
                                                         {"germandbls", 0xDF}};
   if (n.size() == 1) return static_cast<uint8_t>(n[0]);
   if (n.size() == 7 && n.compare(0, 3, "uni") == 0)
     return static_cast<uint32_t>(std::strtoul(n.c_str() + 3, nullptr, 16));
   const auto it = names.find(n);
-  if (it != names.end()) return it->second;
-  return 0;
+  return it != names.end() ? it->second : accentedLetter(n);
 }
 
 // Keeps a function out of its caller's stack frame. Interpreter::run() calls itself for every form XObject inside a
@@ -1387,8 +1448,8 @@ void parseToUnicode(const std::string& cmap, Font& font) {
         maxBytes = std::max(maxBytes, bytes);
         if (dst.type == Obj::Str) {
           std::string base = dst.s;
-          for (uint32_t c = a; c <= b; ++c) {
-            font.map(c, utf16ToUtf8(base));
+          for (uint32_t k = 0; k <= b - a; ++k) {
+            font.map(a + k, utf16ToUtf8(base));
             // Increment the last UTF-16 unit.
             if (base.size() >= 2) {
               for (size_t p = base.size(); p-- > base.size() - 2;) {
@@ -1397,7 +1458,7 @@ void parseToUnicode(const std::string& cmap, Font& font) {
             }
           }
         } else if (dst.type == Obj::Arr) {
-          for (uint32_t c = a; c <= b && c - a < dst.a.size(); ++c) font.map(c, utf16ToUtf8(dst.a[c - a].s));
+          for (uint32_t k = 0; k <= b - a && k < dst.a.size(); ++k) font.map(a + k, utf16ToUtf8(dst.a[k].s));
         }
       }
     }
@@ -1493,11 +1554,17 @@ void loadFont(Doc& doc, const Obj& fontDict, Font& font) {
     font.utf16Codes = true;  // the predefined Unicode CMaps map UTF-16 code units to CIDs
   }
   if (font.twoByte || font.hasToUnicode) return;
-  // A simple font by its encoding.
+  // A simple font by its encoding. Ligatures are written as their letters, for search and the dictionary.
+  const bool mac = enc.s == "MacRomanEncoding" || doc.resolveKey(enc, "BaseEncoding").s == "MacRomanEncoding";
   for (int c = 0; c < 256; ++c) {
     if (c < 32 && c != '\t') continue;  // control codes show nothing unless a Differences entry says so
+    const uint32_t u = mac ? macRoman(static_cast<uint8_t>(c)) : winAnsi(static_cast<uint8_t>(c));
     std::string s;
-    appendUtf8(s, winAnsi(static_cast<uint8_t>(c)));
+    if (u == 0xFB01 || u == 0xFB02) {
+      s = u == 0xFB01 ? "fi" : "fl";
+    } else if (u) {
+      appendUtf8(s, u);
+    }
     font.simple[c] = s;
   }
   if (enc.isDict()) {
@@ -1510,7 +1577,9 @@ void loadFont(Doc& doc, const Obj& fontDict, Font& font) {
           code = static_cast<int>(v.i);
         } else if (v.type == Obj::Name && code >= 0 && code < 256) {
           const uint32_t u = glyphNameToUnicode(v.s);
-          if (u) {
+          if (v.s == "ff" || v.s == "fi" || v.s == "fl" || v.s == "ffi" || v.s == "ffl") {
+            font.simple[code] = v.s;
+          } else if (u) {
             std::string s;
             appendUtf8(s, u);
             font.simple[code] = s;
@@ -1593,8 +1662,10 @@ struct PageText {
   static constexpr size_t MAX_RECTS = 48;
   size_t bytes = 0;
   size_t maxBytes = 0;
-  size_t keptGlyphs = 0;     // glyphs shown (the share that droppedGlyphs is weighed against)
-  size_t droppedGlyphs = 0;  // two-byte codes with no way to text (a CID font without a ToUnicode map)
+  size_t keptGlyphs = 0;                     // glyphs shown (the share that droppedGlyphs is weighed against)
+  size_t droppedGlyphs = 0;                  // two-byte codes with no way to text (a CID font without a ToUnicode map)
+  size_t formsRun = 0;                       // form XObjects drawn, the ones inside others too
+  static constexpr size_t MAX_FORMS = 2000;  // forms that draw each other many times would run for hours
   // Also by count: a page drawn one glyph at a time is one Fragment (72 bytes and its text) for every glyph.
   static constexpr size_t MAX_FRAGS = 20000;
   bool full() const { return bytes >= maxBytes || frags.size() >= MAX_FRAGS; }
@@ -1944,6 +2015,8 @@ class Interpreter {
     double leading = 0, charSpace = 0, wordSpace = 0, hScale = 1;
     Fragment cur;
     bool open = false;
+    bool inlineImage = false;        // between BI and ID
+    bool imageEnds = true;           // false once an image had no EI after it: no later one has, so no more searches
     std::vector<BoxRect> pathRects;  // `re` rectangles waiting for the paint operator that follows
     const Obj fontDict = doc.resolveKey(resources, "Font");
     const Obj xobjects = doc.resolveKey(resources, "XObject");
@@ -1956,6 +2029,7 @@ class Interpreter {
     const auto closeFragment = [&] {
       if (open && !cur.text.empty()) {
         cur.x1 = multiply(tm, ctm).e;
+        if (out.frags.size() == out.frags.capacity() && !doc.fits(2 * out.frags.size() * sizeof(Fragment))) return;
         out.bytes += cur.text.size();
         out.frags.push_back(std::move(cur));
       }
@@ -2119,9 +2193,20 @@ class Interpreter {
           std::string data;
           Obj res;
           Matrix formMatrix;
-          if (depth < MAX_FORM_DEPTH && loadForm(*ref, data, res, formMatrix)) {
+          if (depth < MAX_FORM_DEPTH && out.formsRun < PageText::MAX_FORMS && loadForm(*ref, data, res, formMatrix)) {
+            ++out.formsRun;
             run(data, res.isDict() ? res : resources, depth + 1, multiply(formMatrix, ctm));
           }
+        }
+      } else if (op == "BI") {
+        inlineImage = true;
+      } else if (op == "ID" && inlineImage && imageEnds) {
+        inlineImage = false;
+        const size_t end = inlineImageEnd(content, lx.position());
+        imageEnds = end != std::string::npos;
+        if (imageEnds) {
+          lx.seek(end);
+          lx.truncated = false;
         }
       }
       stack.clear();
@@ -2129,6 +2214,22 @@ class Interpreter {
   }
 
  private:
+  // Where an inline image's data ends, just after its EI, or npos. `at` is just after ID. The data can hold "EI" too:
+  // the real one stands alone and has page content, plain text, after it.
+  static size_t inlineImageEnd(const std::string& s, const size_t at) {
+    for (size_t e = s.find("EI", at + 1); e != std::string::npos; e = s.find("EI", e + 1)) {
+      const size_t end = e + 2;
+      if (!isWhite(s[e - 1]) && s[e - 1] != '>') continue;  // '>': the end of ASCII85 or hex data
+      if (end < s.size() && !isWhite(s[end]) && !isDelim(s[end])) continue;
+      const auto from = s.begin() + static_cast<std::ptrdiff_t>(end);
+      const auto to = from + static_cast<std::ptrdiff_t>(std::min<size_t>(10, s.size() - end));
+      if (std::all_of(from, to, [](const char c) { return (c >= ' ' && c <= '~') || (c != '\0' && isWhite(c)); })) {
+        return end;
+      }
+    }
+    return std::string::npos;
+  }
+
   static constexpr int MAX_FORM_DEPTH = 3;  // the page, and three forms inside each other
 
   // The font a Tf operator names, loaded the first time it is used. Out of run()'s frame: see STACK_NOINLINE.
@@ -2211,7 +2312,8 @@ bool extractText(const Source& source, const Inflate& inflate,
   Obj rootObj;
   Obj pagesRoot;
   if (!doc.load(doc.rootNum(), rootObj)) {
-    result.xrefFailed = true;
+    result.outOfMemory = doc.stopped();
+    result.xrefFailed = !doc.stopped();
     if (resultOut) *resultOut = result;
     return false;
   }
@@ -2236,7 +2338,8 @@ bool extractText(const Source& source, const Inflate& inflate,
       std::string data;
       // A page's streams together stay under the limit of one stream.
       if (stream.type == Obj::Stream && doc.streamData(stream, data) &&
-          content.size() + data.size() <= limits.maxStreamBytes) {
+          content.size() + data.size() <= limits.maxStreamBytes &&
+          doc.fits(content, content.size() + data.size() + 1)) {
         content += data;
         content += '\n';
       }

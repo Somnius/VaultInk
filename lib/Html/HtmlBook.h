@@ -25,7 +25,7 @@
 
 namespace htmlbook {
 
-inline constexpr const char* CACHE_VERSION_TAG = "<!-- HTML_CACHE_VERSION: 1 -->";
+inline constexpr const char* CACHE_VERSION_TAG = "<!-- HTML_CACHE_VERSION: 2 -->";
 inline constexpr size_t SNIFF_SIZE = 4096;
 inline constexpr size_t MAX_TITLE = 200;
 

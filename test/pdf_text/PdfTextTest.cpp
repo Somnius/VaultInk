@@ -726,3 +726,131 @@ TEST(PdfText, AMomentOfNoMemoryNeverGivesAWrongText) {
     EXPECT_GT(whole, total / 2) << f;
   }
 }
+
+// Limits::largestBlock: a table or a stream that needs one block bigger than what is free in one piece stops the
+// extraction before it is taken.
+TEST(PdfText, ABlockTooBigStopsTheExtractionCleanly) {
+  const auto withLargest = [](const std::string& pdf, const size_t largest) {
+    pdf::Limits limits;
+    limits.freeMemory = [] { return size_t{144000}; };
+    limits.largestBlock = [largest] { return largest; };
+    return extractWith(pdf, limits);
+  };
+  // The cross-reference table of 5000 objects (16 bytes each).
+  const std::string manyObjects = manyPagesPdf(2500);
+  // One page with 100 KB of content.
+  const std::string bigPage =
+      buildPdf({"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                contentObject("BT /F1 12 Tf 72 700 Td (big) Tj ET" + std::string(100000, ' ')),
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"});
+  for (const std::string& pdf : {manyObjects, bigPage}) {
+    const Extracted loose = extract(pdf);
+    ASSERT_TRUE(loose.ok);
+    const Extracted fine = withLargest(pdf, 4000000);
+    ASSERT_TRUE(fine.ok);
+    EXPECT_TRUE(fine.text == loose.text);
+    const Extracted run = withLargest(pdf, 60000);
+    EXPECT_FALSE(run.ok);
+    EXPECT_TRUE(run.result.outOfMemory);
+    EXPECT_FALSE(run.result.xrefFailed);
+    EXPECT_FALSE(run.result.encrypted);
+    EXPECT_EQ(run.pages, 0u);
+  }
+  // Small files need no big block.
+  EXPECT_TRUE(withLargest(slurp("libreoffice.pdf"), 40000).ok);
+}
+
+// An inflater that ran out of memory is not a damaged stream: the page must not go missing without a word.
+TEST(PdfText, AnInflaterOutOfMemoryStopsTheExtraction) {
+  const std::string file = slurp("libreoffice.pdf");
+  pdf::Source src;
+  src.size = file.size();
+  src.read = [&file](uint64_t off, uint8_t* out, size_t len) {
+    if (off + len > file.size()) return false;
+    std::copy(file.begin() + off, file.begin() + off + len, out);
+    return true;
+  };
+  bool noMemory = false;
+  pdf::Limits limits;
+  limits.inflateOutOfMemory = &noMemory;
+  pdf::Result result;
+  const auto failing = [&noMemory](const uint8_t*, size_t, std::string&, size_t) {
+    noMemory = true;
+    return false;
+  };
+  EXPECT_FALSE(pdf::extractText(src, failing, [](size_t, size_t, const std::string&) {}, &result, limits));
+  EXPECT_TRUE(result.outOfMemory);
+}
+
+namespace {
+std::string onePagePdf(const std::string& content, const std::string& font, const std::string& extra = "null") {
+  return buildPdf({"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                   "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                   contentObject(content), font, extra});
+}
+}  // namespace
+
+TEST(PdfText, TextAfterAnInlineImageIsRead) {
+  const std::string font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+  const std::string before = "BT /F1 12 Tf 72 700 Td (before) Tj ET q BI /W 8 /H 8 /BPC 8 /CS /G ";
+  const std::string after = " Q BT /F1 12 Tf 72 600 Td (after) Tj ET";
+  std::string data;
+  for (int k = 0; k < 16; ++k) data += "\xC8(<\xFA";
+  // An EI inside the data, then the real one.
+  EXPECT_EQ(squeeze(extract(onePagePdf(before + "ID " + data + " EI \xC8\x01" + data + "\nEI" + after, font)).text),
+            "before after");
+  EXPECT_EQ(squeeze(extract(onePagePdf(before + "/F /A85 ID 87cUR(<~>EI" + after, font)).text), "before after");
+  EXPECT_EQ(squeeze(extract(onePagePdf(before + "ID " + data + "\nEI", font)).text), "before");  // the end of the page
+  // Images with no end, many times over: each one must not search the rest of the page again.
+  std::string open;
+  for (int k = 0; k < 300000; ++k) open += "BI ID ";
+  EXPECT_EQ(squeeze(extract(onePagePdf("BT /F1 12 Tf 72 700 Td (before) Tj ET " + open, font)).text), "before");
+}
+
+TEST(PdfText, LigatureAndAccentNamesInDifferences) {
+  const std::string font =
+      "<< /Type /Font /Subtype /Type1 /BaseFont /SFRM1000 /Encoding << /Type /Encoding "
+      "/Differences [16 /Eacute /ocircumflex /scaron /oslash /ae 27 /ff /fi /fl /ffi /ffl] >> >>";
+  const std::string text =
+      "BT /F1 12 Tf 72 700 Td (di\x1E"
+      "cult e\x1B"
+      "ect \x1C"
+      "nd \x1D"
+      "at ba\x1F"
+      "e "
+      "\x10\x11\x12\x13\x14) Tj ET";
+  EXPECT_EQ(extract(onePagePdf(text, font)).text, "difficult effect find flat baffle Éôšøæ");
+}
+
+TEST(PdfText, MacRomanFontsAreRead) {
+  const std::string text =
+      "BT /F1 12 Tf 72 700 Td (It\xD5s \xD2"
+      "caf\x8E\xD3\xCA\xDEn) Tj ET";
+  for (const char* encoding : {"/MacRomanEncoding", "<< /BaseEncoding /MacRomanEncoding /Differences [1 /a] >>"}) {
+    const std::string font =
+        std::string("<< /Type /Font /Subtype /TrueType /BaseFont /Times /Encoding ") + encoding + " >>";
+    EXPECT_EQ(extract(onePagePdf(text, font)).text, "It’s “café” fin") << encoding;
+  }
+}
+
+TEST(PdfText, AToUnicodeRangeEndingAtTheLastCodeEnds) {
+  const std::string cmap = "1 beginbfrange\n<FFFFFFFE> <FFFFFFFF> <0041>\nendbfrange\n";
+  const Extracted run =
+      extract(onePagePdf("BT /F1 12 Tf 72 700 Td (abc) Tj ET",
+                         "<< /Type /Font /Subtype /Type0 /BaseFont /X /ToUnicode 6 0 R >>", contentObject(cmap)));
+  EXPECT_TRUE(run.ok);
+}
+
+TEST(PdfText, FormsThatDrawThemselvesManyTimesEnd) {
+  std::string content;
+  for (int k = 0; k < 200; ++k) content += "/A Do ";
+  const Extracted run = extract(buildPdf(
+      {"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+       "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /XObject << /A 5 0 R >> /Font << /F1 6 0 R >> >> >>",
+       contentObject(content + "BT /F1 12 Tf 72 700 Td (page) Tj ET"),
+       formObject(content, "<< /XObject << /A 5 0 R >> >>"),
+       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"}));
+  ASSERT_TRUE(run.ok);
+  EXPECT_EQ(run.text, "page");  // the page's own text is still read
+}

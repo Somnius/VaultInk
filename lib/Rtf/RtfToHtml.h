@@ -24,7 +24,7 @@
 
 namespace rtf {
 
-inline constexpr const char* CACHE_VERSION_TAG = "<!-- RTF_CACHE_VERSION: 1 -->";
+inline constexpr const char* CACHE_VERSION_TAG = "<!-- RTF_CACHE_VERSION: 2 -->";
 // readInfo() stops here: Word writes its style sheet and theme (tens of KB) before the title.
 inline constexpr size_t INFO_SCAN_LIMIT = 256 * 1024;
 inline constexpr size_t MAX_INFO_TEXT = 200;

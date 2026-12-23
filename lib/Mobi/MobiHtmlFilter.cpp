@@ -2,6 +2,7 @@
 
 #include <Epub/htmlEntities.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "MobiFormat.h"
@@ -18,7 +19,7 @@ struct TagDef {
 };
 
 // Index = id (0 is "unknown"). Only the output name matters for pairing: <center> and <div> share a
-// close.
+// close. <a> is not here: its text stays and the link goes, so one left open costs no level.
 constexpr TagDef TAGS[] = {
     {"", "", DROP},
     {"p", "p", BLOCK},
@@ -54,7 +55,6 @@ constexpr TagDef TAGS[] = {
     {"font", "span", INLINE},
     {"tt", "tt", INLINE},
     {"code", "code", INLINE},
-    {"a", "span", INLINE},
     {"br", "br", VOID},
     {"hr", "hr", VOID},
     {"img", "img", VOID},
@@ -85,8 +85,18 @@ constexpr uint8_t TAG_P = 1;
 constexpr uint8_t TAG_UL = 10;
 constexpr uint8_t TAG_OL = 11;
 constexpr uint8_t TAG_LI = 12;
-constexpr uint8_t TAG_IMG = 37;
-constexpr uint8_t TAG_HEAD = 39;
+constexpr uint8_t TAG_TABLE = 15;
+constexpr uint8_t TAG_TR = 16;
+constexpr uint8_t TAG_TD = 17;
+constexpr uint8_t TAG_TH = 18;
+constexpr uint8_t TAG_IMG = 36;
+constexpr uint8_t TAG_HEAD = 38;
+constexpr uint8_t TAG_DL = 52;
+constexpr uint8_t TAG_DT = 53;
+constexpr uint8_t TAG_DD = 54;
+static_assert(std::string_view(TAGS[TAG_TABLE].in) == "table" && std::string_view(TAGS[TAG_TH].in) == "th" &&
+              std::string_view(TAGS[TAG_IMG].in) == "img" && std::string_view(TAGS[TAG_HEAD].in) == "head" &&
+              std::string_view(TAGS[TAG_DL].in) == "dl" && std::string_view(TAGS[TAG_DD].in) == "dd");
 
 uint8_t lookup(std::string_view name) {
   for (size_t i = 1; i < sizeof(TAGS) / sizeof(TAGS[0]); i++) {
@@ -158,12 +168,17 @@ std::string_view HtmlFilter::attrValue(std::string_view attrs, std::string_view 
 void HtmlFilter::openTag(uint8_t id, std::string_view attrs) {
   const TagDef& def = TAGS[id];
   if (def.kind & BLOCK) {
-    // HTML closes an open paragraph when a block starts, and an open item when a sibling starts.
+    // HTML closes an open paragraph when a block starts, and an open item, cell or row when a sibling starts: the
+    // innermost `a` or `b` inside the innermost `scope` or `scope2`.
+    const auto closeSibling = [this](uint8_t a, uint8_t b, uint8_t scope, uint8_t scope2) {
+      const int open = std::max(find(a), find(b));
+      if (open >= 0 && open > std::max(find(scope), find(scope2))) closeTo(static_cast<size_t>(open));
+    };
+    if (id == TAG_DT || id == TAG_DD) closeSibling(TAG_DT, TAG_DD, TAG_DL, TAG_DL);
+    if (id == TAG_TD || id == TAG_TH) closeSibling(TAG_TD, TAG_TH, TAG_TR, TAG_TABLE);
+    if (id == TAG_TR) closeSibling(TAG_TR, TAG_TR, TAG_TABLE, TAG_TABLE);
     if (id == TAG_LI) {
-      const int li = find(TAG_LI);
-      const int ul = find(TAG_UL), ol = find(TAG_OL);
-      const int list = ul > ol ? ul : ol;
-      if (li >= 0 && li > list) closeTo(static_cast<size_t>(li));
+      closeSibling(TAG_LI, TAG_LI, TAG_UL, TAG_OL);
     } else if (id != TAG_UL && id != TAG_OL) {
       const int p = find(TAG_P);
       if (p >= 0) {
@@ -219,7 +234,13 @@ void HtmlFilter::openTag(uint8_t id, std::string_view attrs) {
 }
 
 void HtmlFilter::closeTag(uint8_t id) {
-  // Pair on the emitted name so </center> closes a <div> and </font> a <span>.
+  const int same = find(id);
+  if (same >= 0) {
+    closeTo(static_cast<size_t>(same));
+    return;
+  }
+  if (id == TAG_DT || id == TAG_DD) return;  // already closed by the next one: not the <dl> around it
+  // Otherwise pair on the emitted name so </center> closes a <div> and </font> a <span>.
   for (size_t i = depth_; i-- > 0;) {
     if (strcmp(TAGS[stack_[i]].out, TAGS[id].out) == 0) {
       closeTo(i);
@@ -371,15 +392,18 @@ bool HtmlFilter::feed(std::string_view input) {
         break;
       case Mode::Entity:
         if (c == ';') {
-          if (entityLen_ < MAX_ENTITY) entity_[entityLen_++] = ';';
-          flushEntity(entityLen_ < MAX_ENTITY || entity_[MAX_ENTITY - 1] == ';');
+          const bool fits = entityLen_ < MAX_ENTITY;
+          if (fits) entity_[entityLen_++] = ';';
+          flushEntity(fits);
           mode_ = Mode::Text;
+          if (!fits) text(c);
         } else if (c == '#' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
           if (entityLen_ < MAX_ENTITY) {
             entity_[entityLen_++] = c;
           } else {
             flushEntity(false);
             mode_ = Mode::Text;
+            text(c);
           }
         } else {
           flushEntity(false);

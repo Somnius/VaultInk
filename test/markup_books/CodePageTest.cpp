@@ -35,10 +35,14 @@ TEST(CodePage, NamesAndNumbers) {
   EXPECT_EQ(id, Id::Utf8);
   EXPECT_TRUE(codepage::fromName("windows-1251", id));
   EXPECT_EQ(id, Id::Cp1251);
+  EXPECT_TRUE(codepage::fromName("ISO-8859-1", id));
+  EXPECT_EQ(id, Id::Cp1252);  // as browsers read it
   EXPECT_FALSE(codepage::fromName("shift_jis", id));
   EXPECT_FALSE(codepage::fromName("a-name-far-longer-than-any-known-here", id));
   EXPECT_TRUE(codepage::fromWindowsNumber(1253, id));
   EXPECT_EQ(id, Id::Cp1253);
+  EXPECT_TRUE(codepage::fromWindowsNumber(28591, id));
+  EXPECT_EQ(id, Id::Cp1252);
   EXPECT_FALSE(codepage::fromWindowsNumber(932, id));
   EXPECT_TRUE(codepage::fromRtfCharset(161, id));
   EXPECT_EQ(id, Id::Cp1253);

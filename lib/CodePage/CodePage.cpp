@@ -60,10 +60,11 @@ bool fromName(const std::string_view name, Id& id) {
     const char* name;
     Id id;
   };
+  // ISO-8859-1 is read as Windows-1252, as browsers do: they differ only at 0x80-0x9F, control characters there.
   static constexpr Name NAMES[] = {
       {"utf8", Id::Utf8},       {"usascii", Id::Utf8},       {"ascii", Id::Utf8},        {"windows1251", Id::Cp1251},
       {"cp1251", Id::Cp1251},   {"windows1252", Id::Cp1252}, {"cp1252", Id::Cp1252},     {"windows1253", Id::Cp1253},
-      {"cp1253", Id::Cp1253},   {"iso88591", Id::Iso8859_1}, {"latin1", Id::Iso8859_1},  {"iso88597", Id::Iso8859_7},
+      {"cp1253", Id::Cp1253},   {"iso88591", Id::Cp1252},    {"latin1", Id::Cp1252},     {"iso88597", Id::Iso8859_7},
       {"greek", Id::Iso8859_7}, {"elot928", Id::Iso8859_7},  {"ecma118", Id::Iso8859_7},
   };
   const Name* const found =
@@ -79,13 +80,11 @@ bool fromWindowsNumber(const int number, Id& id) {
       id = Id::Cp1251;
       return true;
     case 1252:
+    case 28591:  // ISO-8859-1: see fromName()
       id = Id::Cp1252;
       return true;
     case 1253:
       id = Id::Cp1253;
-      return true;
-    case 28591:
-      id = Id::Iso8859_1;
       return true;
     case 28597:
       id = Id::Iso8859_7;

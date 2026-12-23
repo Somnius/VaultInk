@@ -11,6 +11,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace xtc {
@@ -310,21 +311,17 @@ XtcError XtcParser::readChapters() {
     return XtcError::OK;
   }
 
-  // Clamp maxOffset to fileSize so bogus header values can't inflate chapterCount
+  // The table ends at whatever follows it first: the page table, the page data or the end of the file.
   uint64_t maxOffset = fileSize;
-  if (m_header.pageTableOffset > chapterOffset && m_header.pageTableOffset <= fileSize) {
-    maxOffset = m_header.pageTableOffset;
-  } else if (m_header.dataOffset > chapterOffset && m_header.dataOffset <= fileSize) {
-    maxOffset = m_header.dataOffset;
-  }
-
-  if (maxOffset <= chapterOffset) {
-    return XtcError::OK;
+  for (const uint64_t next : {uint64_t{m_header.pageTableOffset}, uint64_t{m_header.dataOffset}}) {
+    if (next > chapterOffset && next < maxOffset) maxOffset = next;
   }
 
   constexpr size_t chapterSize = 96;
   const uint64_t available = maxOffset - chapterOffset;
-  const size_t chapterCount = static_cast<size_t>(available / chapterSize);
+  // Limited: a table with no end record would fill the heap with whatever comes after it.
+  constexpr uint64_t MAX_CHAPTERS = 2048;
+  const size_t chapterCount = static_cast<size_t>(std::min(available / chapterSize, MAX_CHAPTERS));
   if (chapterCount == 0) {
     return XtcError::OK;
   }
@@ -342,7 +339,7 @@ XtcError XtcParser::readChapters() {
     uint16_t end;
   };
   std::vector<RawChapter> raw;
-  raw.reserve(chapterCount);
+  raw.reserve(std::min<size_t>(chapterCount, 64));
   std::vector<uint8_t> chapterBuf(chapterSize);
   bool zeroBased = false;
   for (size_t i = 0; i < chapterCount; i++) {

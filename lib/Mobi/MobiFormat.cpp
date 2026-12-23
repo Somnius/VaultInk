@@ -1,5 +1,8 @@
 #include "MobiFormat.h"
 
+#include <CodePage.h>
+
+#include <algorithm>
 #include <cstring>
 #include <memory>
 
@@ -143,7 +146,7 @@ Status open(const Reader& reader, Info& info) {
     const uint8_t* m = rec0.get() + 16;
     info.hasMobiHeader = true;
     info.mobiHeaderLength = be32(m + 4);
-    if (info.mobiHeaderLength < 24 || 16 + info.mobiHeaderLength > len0) return Status::BadHeader;
+    if (info.mobiHeaderLength < 24 || info.mobiHeaderLength > len0 - 16) return Status::BadHeader;
     const auto field = [&](uint32_t off) -> uint32_t { return off + 4 <= info.mobiHeaderLength ? be32(m + off) : 0; };
     info.mobiType = field(8);
     info.textEncoding = field(12);
@@ -157,7 +160,7 @@ Status open(const Reader& reader, Info& info) {
     if (info.mobiHeaderLength >= 0xE4 && info.fileVersion >= 5) info.extraFlags = be16(m + 0xE2);
     if (info.textEncoding != ENCODING_UTF8) info.textEncoding = ENCODING_CP1252;
 
-    if (fullNameLength > 0 && fullNameOffset + fullNameLength <= len0) {
+    if (fullNameLength > 0 && fullNameOffset <= len0 && fullNameLength <= len0 - fullNameOffset) {
       info.title = exthString(rec0.get() + fullNameOffset, fullNameLength, info.textEncoding);
     }
     if (exthFlags & 0x40) {
@@ -168,7 +171,7 @@ Status open(const Reader& reader, Info& info) {
         for (uint32_t i = 0; i < count && pos + 8 <= len0; i++) {
           const uint32_t type = be32(rec0.get() + pos);
           const uint32_t size = be32(rec0.get() + pos + 4);
-          if (size < 8 || pos + size > len0) break;
+          if (size < 8 || size > len0 - pos) break;
           const uint8_t* data = rec0.get() + pos + 8;
           const uint32_t dataLen = size - 8;
           switch (type) {
@@ -248,7 +251,9 @@ Status HuffCdic::load(const Reader& reader, const Info& info, size_t cacheLimit)
   if (huffLength < HUFF_HEADER || !readExact(reader, huffOffset, head, sizeof(head))) return Status::IoError;
   if (memcmp(head, "HUFF", 4) != 0) return Status::BadHeader;
   const uint32_t off1 = be32(head + 8), off2 = be32(head + 12);
-  if (off1 + sizeof(dict1_) > huffLength || off2 + 64 * 4 > huffLength) return Status::BadHeader;
+  if (off1 > huffLength || huffLength - off1 < sizeof(dict1_) || off2 > huffLength || huffLength - off2 < 64 * 4) {
+    return Status::BadHeader;
+  }
   uint8_t* raw = reinterpret_cast<uint8_t*>(dict1_);
   if (!readExact(reader, huffOffset + off1, raw, sizeof(dict1_))) return Status::IoError;
   for (int i = 0; i < 256; i++) dict1_[i] = be32(raw + i * 4);
@@ -471,10 +476,11 @@ Status streamHtml(const Reader& reader, const Info& info, std::string_view title
 
   std::unique_ptr<uint8_t[]> raw(new (std::nothrow) uint8_t[MAX_RECORD_SIZE + 64]);
   std::unique_ptr<uint8_t[]> text(new (std::nothrow) uint8_t[MAX_RECORD_SIZE]);
-  std::unique_ptr<char[]> utf8(info.textEncoding == ENCODING_UTF8 ? nullptr
-                                                                  : new (std::nothrow) char[MAX_RECORD_SIZE * 3]);
+  constexpr size_t SLICE = 512;  // bytes of a record decoded at a time
+  using codepage::Decoder;
+  std::unique_ptr<char[]> utf8(new (std::nothrow) char[SLICE * Decoder::MAX_OUT_PER_BYTE + Decoder::MAX_PENDING_OUT]);
   std::unique_ptr<HtmlFilter> filter(new (std::nothrow) HtmlFilter(emit, &ctx));
-  if (!raw || !text || !filter || (info.textEncoding != ENCODING_UTF8 && !utf8)) return Status::Oom;
+  if (!raw || !text || !filter || !utf8) return Status::Oom;
   if (images && images->resolve) filter->setImageResolver(images->resolve, images->ctx);
   std::unique_ptr<HuffCdic> huff;
   if (info.compression == COMPRESSION_HUFF) {
@@ -487,7 +493,7 @@ Status streamHtml(const Reader& reader, const Info& info, std::string_view title
   write("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
   write(CACHE_VERSION_TAG);
   write("\n<!DOCTYPE html>\n<html>\n<head><title>");
-  for (const char c : title) {
+  const auto writeEscaped = [&](const char c) {
     if (c == '&')
       write("&amp;");
     else if (c == '<')
@@ -496,11 +502,31 @@ Status streamHtml(const Reader& reader, const Info& info, std::string_view title
       write("&gt;");
     else
       write(std::string_view(&c, 1));
+  };
+  // The title and the text go through a Decoder: a control character or a broken UTF-8 sequence would stop expat.
+  Decoder titleDecoder;
+  for (size_t at = 0; at < title.size(); at += SLICE) {
+    const std::string_view part = title.substr(at, SLICE);
+    const size_t n = titleDecoder.feed(reinterpret_cast<const uint8_t*>(part.data()), part.size(), utf8.get());
+    std::for_each(utf8.get(), utf8.get() + n, writeEscaped);
   }
+  std::for_each(utf8.get(), utf8.get() + titleDecoder.finish(utf8.get()), writeEscaped);
   write("</title></head>\n<body>\n");
 
   const bool plain = !info.hasMobiHeader;  // bare PalmDOC text: escape it, newline = line break
   if (plain) write("<p>");
+  const auto writeText = [&](const std::string_view chunk) {
+    if (!plain) return filter->feed(chunk);
+    for (const char c : chunk) {
+      if (c == '\n')
+        write("<br />\n");
+      else if (c != '\r')
+        writeEscaped(c);
+    }
+    return ctx.ok;
+  };
+  // One for all the records: a character can be split between two of them.
+  Decoder decoder(info.textEncoding == ENCODING_UTF8 ? codepage::Id::Utf8 : codepage::Id::Cp1252);
   uint32_t remaining = info.textLength;
   for (uint16_t i = 1; i <= info.textRecordCount && ctx.ok; i++) {
     size_t rawLen = readRecord(reader, i, raw.get(), MAX_RECORD_SIZE + 64);
@@ -519,31 +545,12 @@ Status streamHtml(const Reader& reader, const Info& info, std::string_view title
     if (textLen > remaining) textLen = remaining;  // textLength caps the last record
     remaining -= static_cast<uint32_t>(textLen);
 
-    std::string_view chunk;
-    if (info.textEncoding == ENCODING_UTF8) {
-      chunk = std::string_view(reinterpret_cast<const char*>(text.get()), textLen);
-    } else {
-      size_t n = 0;
-      for (size_t k = 0; k < textLen; k++) n += cp1252ToUtf8(text[k], utf8.get() + n);
-      chunk = std::string_view(utf8.get(), n);
-    }
-    if (plain) {
-      for (const char c : chunk) {
-        if (c == '&')
-          write("&amp;");
-        else if (c == '<')
-          write("&lt;");
-        else if (c == '>')
-          write("&gt;");
-        else if (c == '\n')
-          write("<br />\n");
-        else if (c != '\r')
-          write(std::string_view(&c, 1));
-      }
-    } else if (!filter->feed(chunk)) {
-      break;
+    for (size_t at = 0; at < textLen; at += SLICE) {
+      const size_t n = decoder.feed(text.get() + at, std::min(SLICE, textLen - at), utf8.get());
+      if (!writeText(std::string_view(utf8.get(), n))) break;
     }
   }
+  writeText(std::string_view(utf8.get(), decoder.finish(utf8.get())));
   if (plain)
     write("</p>");
   else

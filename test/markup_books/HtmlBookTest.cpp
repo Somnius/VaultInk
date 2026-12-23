@@ -76,7 +76,7 @@ TEST(HtmlBook, EntitiesAreDecoded) {
 
 TEST(HtmlBook, UnknownTagsKeepTheirTextAndNewerBlocksStayApart) {
   EXPECT_EQ(body("<section><custom-tag>a</custom-tag></section><article>b</article><dl><dt>t<dd>d</dl>"),
-            "<div>a</div><div>b</div><div><div>t<div>d</div></div></div>");
+            "<div>a</div><div>b</div><div><div>t</div><div>d</div></div>");
 }
 
 TEST(HtmlBook, UnclosedTagsAreClosed) {
@@ -137,6 +137,11 @@ TEST(HtmlBook, GreekInUtf8WithBom) {
 
 TEST(HtmlBook, UndeclaredBytesFallBackToWindows1252) {
   EXPECT_EQ(body("<p>caf\xE9 \x93q\x94 and real UTF-8 é</p>"), "<p>café “q” and real UTF-8 é</p>");
+}
+
+TEST(HtmlBook, Iso8859_1IsReadAsWindows1252) {
+  EXPECT_EQ(body("<meta charset=\"iso-8859-1\"><p>don\x92t \x93quote\x94 \x96 caf\xE9</p>"),
+            "<p>don’t “quote” – café</p>");
 }
 
 TEST(HtmlBook, Utf16IsRefused) {

@@ -129,12 +129,12 @@ struct ImageResolver {
 };
 
 // Streams the book as well-formed XHTML for the reader's expat layout parser, one text record
-// (<= 4096 bytes decompressed) at a time. Needs about 2x MAX_RECORD_SIZE + 1 KB of heap (cp1252
-// books 3x more for the transcoding buffer; HUFF/CDIC books 1.3 KB of tables plus the CDIC cache).
+// (<= 4096 bytes decompressed) at a time. Needs about 2x MAX_RECORD_SIZE + 2.5 KB of heap (HUFF/CDIC
+// books also 1.3 KB of tables plus the CDIC cache).
 Status streamHtml(const Reader& reader, const Info& info, std::string_view title, const Sink& out,
                   const ImageResolver* images = nullptr);
 
 // Cache tag at the top of the streamed document; bump when the output changes.
-inline constexpr const char* CACHE_VERSION_TAG = "<!-- MOBI_CACHE_VERSION: 1 -->";
+inline constexpr const char* CACHE_VERSION_TAG = "<!-- MOBI_CACHE_VERSION: 2 -->";
 
 }  // namespace mobi

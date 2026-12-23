@@ -12,6 +12,7 @@ namespace codepage {
 enum class Id : uint8_t { Utf8, Cp1251, Cp1252, Cp1253, Iso8859_1, Iso8859_7 };
 
 // "windows-1253", "cp1253", "ISO-8859-7", "greek", "utf-8"... (case-insensitive). False for a name not known here.
+// ISO-8859-1 gives Cp1252, here and in fromWindowsNumber().
 bool fromName(std::string_view name, Id& id);
 // A Windows code page number (RTF \ansicpgN, \cpgN): 1251, 1252, 1253, 28591, 28597, 65001. False for any other.
 bool fromWindowsNumber(int number, Id& id);

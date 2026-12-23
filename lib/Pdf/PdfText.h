@@ -17,7 +17,8 @@ struct Source {
   std::function<bool(uint64_t offset, uint8_t* out, size_t len)> read;
 };
 
-// Inflates a zlib-wrapped stream into `out` (cleared first); false on error or over `maxOut` bytes.
+// Inflates a zlib-wrapped stream into `out` (cleared first); false on error or over `maxOut` bytes. One that gives up
+// for lack of memory also sets Limits::inflateOutOfMemory.
 using Inflate = std::function<bool(const uint8_t* in, size_t len, std::string& out, size_t maxOut)>;
 
 struct Limits {
@@ -36,6 +37,11 @@ struct Limits {
   // before an allocation fails, which on the reader is a reset.
   std::function<size_t()> freeMemory;
   size_t minFreeMemory = 40960;
+  // The largest block that can be allocated right now (empty: no check), looked at before a table or a stream takes a
+  // big one: with enough free in all, one piece can still be too big. The extraction then stops in the same way.
+  std::function<size_t()> largestBlock;
+  // Set by the Inflate callback on every call: true when it stopped because memory ran out (null: it never says).
+  const bool* inflateOutOfMemory = nullptr;
   // Bold, italic and headings as control bytes in the text (kos25k #29, 0.73.0); off for plain text.
   bool styleMarks = false;
 };
@@ -46,7 +52,7 @@ struct Result {
   size_t droppedGlyphs = 0;  // CID glyphs that could not be turned into text (no ToUnicode map)
   bool encrypted = false;    // the file is encrypted: nothing was read
   bool xrefFailed = false;
-  bool outOfMemory = false;  // stopped by the memory guard (Limits::freeMemory): the text is not whole
+  bool outOfMemory = false;  // stopped by the memory guard (Limits::freeMemory, largestBlock): the text is not whole
 };
 
 // Calls `page` with each page's text, in page order (and how many pages there are). Returns false when the file isn't a

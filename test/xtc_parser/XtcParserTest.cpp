@@ -136,4 +136,38 @@ TEST(XtcParser, TruncatedFirstPageKeepsContainerDepth) {
   EXPECT_EQ(parser.loadPage(0, buffer, sizeof(buffer)), 0u);
 }
 
+// Header, chapters, page data, page table: the chapter table ends at the page data, with or without an end record.
+TEST(XtcParser, ChaptersEndAtThePageDataWhenThePageTableIsLast) {
+  constexpr size_t chapterSize = 96;
+  constexpr size_t pageBytes = 10 * chapterSize;
+  XtcHeader header{};
+  header.magic = XTC_MAGIC;
+  header.versionMajor = 1;
+  header.pageCount = 1;
+  header.dataOffset = sizeof(XtcHeader) + chapterSize;
+  header.pageTableOffset = header.dataOffset + pageBytes;
+  std::vector<uint8_t> bytes(header.pageTableOffset + sizeof(PageTableEntry), 0);
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  bytes[0x0B] = 1;  // has chapters
+  const uint64_t chapterOffset = sizeof(XtcHeader);
+  std::memcpy(bytes.data() + 0x30, &chapterOffset, sizeof(chapterOffset));
+  std::memcpy(bytes.data() + chapterOffset, "One", 3);
+  // The page data would read as chapters of page 0 with names.
+  for (size_t at = header.dataOffset; at < header.pageTableOffset; at += chapterSize) bytes[at] = 'x';
+  XtgPageHeader page{};
+  page.magic = XTG_MAGIC;
+  page.width = page.height = kSide;
+  page.dataSize = 8;
+  std::memcpy(bytes.data() + header.dataOffset, &page, sizeof(page));
+  const PageTableEntry entry{header.dataOffset, static_cast<uint32_t>(sizeof(page) + 8), kSide, kSide};
+  std::memcpy(bytes.data() + header.pageTableOffset, &entry, sizeof(entry));
+  Storage.setFile(kPath, std::move(bytes));
+
+  XtcParser parser;
+  ASSERT_EQ(parser.open(kPath), XtcError::OK);
+  const auto& chapters = parser.getChapters();
+  ASSERT_EQ(chapters.size(), 1u);
+  EXPECT_EQ(chapters[0].name, "One");
+}
+
 }  // namespace
