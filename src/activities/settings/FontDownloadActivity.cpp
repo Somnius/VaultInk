@@ -107,6 +107,10 @@ void FontDownloadActivity::onWifiSelectionComplete(const bool success) {
     // the heap behind the error screen, and leave the retry path pointing at a
     // half-built family table.
     clearManifest();
+    // A font may be installed; only the list failed. Back leaves and Retry
+    // fetches the list again, instead of retrying a download.
+    job_.files.clear();
+    catalogDropped_ = true;
     {
       RenderLock lock(*this);
       state_ = ERROR;
@@ -627,24 +631,19 @@ void FontDownloadActivity::dropCatalog() {
 }
 
 void FontDownloadActivity::reloadCatalog() {
-  // The Back press that got here releases after the blocking reload; without
-  // this, that release would leave the font browser from the list it lands on.
-  if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
-      mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-    swallowBackRelease_ = true;
-  }
   closeRouting();
   catalogDropped_ = false;
   onWifiSelectionComplete(true);
-  if (state_ == ERROR) {
-    // The font may be installed; only the list failed. Back or Retry fetches
-    // the list again instead of retrying the download.
-    job_.files.clear();
-    catalogDropped_ = true;
-  }
 }
 
 void FontDownloadActivity::leaveDownloadScreen() {
+  // The press that got here releases on the list it lands on; without this, that
+  // release would leave the list (Back) or act on its selected row (Confirm).
+  const auto down = [this](const MappedInputManager::Button button) {
+    return mappedInput.isPressed(button) || mappedInput.wasPressed(button);
+  };
+  swallowBackRelease_ = down(MappedInputManager::Button::Back);
+  swallowConfirmRelease_ = down(MappedInputManager::Button::Confirm);
   if (catalogDropped_) {
     reloadCatalog();
     requestUpdate();
@@ -832,6 +831,7 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
     RenderLock lock(*this);
     state_ = ERROR;
     errorMessage_ = "Failed to delete font";
+    job_.files.clear();  // Retry goes back to the list, not to the last download
   } else {
     fontInstaller_.refreshRegistry();
     family.installed = false;
@@ -979,15 +979,15 @@ void FontDownloadActivity::rebuildFamilyRowItems() {
 // --- Input handling ---
 
 bool FontDownloadActivity::handleCustomInput() {
-  if (swallowBackRelease_) {
-    // The Back press that started a list reload releases afterwards; keep that
-    // release from leaving the list the reload landed on.
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      swallowBackRelease_ = false;
-      return true;
-    }
-    if (!mappedInput.isPressed(MappedInputManager::Button::Back)) swallowBackRelease_ = false;
-  }
+  // The release of the press that left the download screen (see leaveDownloadScreen).
+  const auto swallowRelease = [this](bool& swallow, const MappedInputManager::Button button) {
+    if (!swallow) return false;
+    const bool released = mappedInput.wasReleased(button);
+    if (released || !mappedInput.isPressed(button)) swallow = false;
+    return released;
+  };
+  if (swallowRelease(swallowBackRelease_, MappedInputManager::Button::Back)) return true;
+  if (swallowRelease(swallowConfirmRelease_, MappedInputManager::Button::Confirm)) return true;
   if (state_ == GROUP_LIST || state_ == FAMILY_LIST) {
     // The base list protocol (Back/Confirm, touch routing, swipe scroll,
     // button navigation) handles both list states.
@@ -1017,6 +1017,12 @@ bool FontDownloadActivity::handleCustomInput() {
       currentFileTotal_ = job_.files.size();
       runJob(/*mayDropCatalog=*/true);
       requestUpdateAndWait();
+      return true;
+    }
+    if (catalogDropped_ && job_.files.empty() && !retry) {
+      // The list could not be fetched again: Back leaves, Retry fetches it. On the release, or it would leave the
+      // settings page behind too.
+      if (mappedInput.wasReleased(MappedInputManager::Button::Back)) finish();
       return true;
     }
     if (back || retry) leaveDownloadScreen();

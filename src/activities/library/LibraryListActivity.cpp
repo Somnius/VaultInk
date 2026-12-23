@@ -496,6 +496,7 @@ void LibraryListActivity::showBookInfo(const std::string& path) {
 void LibraryListActivity::promptRemoveMissingFavourite(const std::string& path, const std::string& title) {
   const char* OPTIONS[] = {tr(STR_REMOVE_FROM_FAVOURITES), tr(STR_CANCEL)};
   app.clearTapFlash();
+  RenderLock popupLock(*this);  // the row menu's strings may still be in the render task's hands
   optionPopup.show(tr(STR_FAVOURITE_NOT_FOUND), title.c_str(), OPTIONS, 2, 0, [this, path](const int choice) {
     swallowHeldReleases();
     if (choice == 0) {
@@ -691,9 +692,14 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   else
     sortOrder = orderForTab(index, descendingTabs);
   // The filter and the overlap rows hold positions in the old order, so they
-  // must be rebuilt.
-  applyFilter();
+  // must be rebuilt, for the new tab: which rows it filters, pins and sorts depends on the tab.
   activeTabIndex = index;
+  if (percentSortActive()) {
+    RenderLock lock(*this);  // the sort draws a popup; onEnter(), which holds the lock, never gets here with it on
+    applyFilter();
+  } else {
+    applyFilter();
+  }
   refreshOverlap();
   applyAuthorFolders();
   // Tab changes happen only while the bar owns focus. A tab's remembered row

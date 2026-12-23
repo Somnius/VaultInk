@@ -3,7 +3,8 @@
 #include "components/OptionPopup.h"
 
 // Lock Screen page under System (kos25k #22): the lock type first, then when and how it opens, then
-// the owner's name and phone that the lock screen (and optionally the sleep screen) shows.
+// the owner's name and phone that the lock screen (and optionally the sleep screen) shows. Without
+// touch only the owner rows are listed: the lock screen cannot be opened with buttons.
 class LockSettingsActivity final : public UiListActivity {
  public:
   explicit LockSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -16,7 +17,7 @@ class LockSettingsActivity final : public UiListActivity {
  private:
   OptionPopup optionPopup;
 
-  int listCount() const override { return ITEM_COUNT; }
+  int listCount() const override;
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;

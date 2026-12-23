@@ -213,6 +213,67 @@ TEST_F(TextEntryTest, IdleWithNoKeyboardStopsAfterThirtySeconds) {
   EXPECT_TRUE(bleturner::status().idleStopped);
 }
 
+TEST_F(TextEntryTest, AChosenRemoteDoesNotKeepTheKeyboardOut) {
+  radio().bonds = {"7d:de:5c:bd:ae:ca", "11:22:33:44:55:66"};
+  std::strcpy(config.peerAddr, "7d:de:5c:bd:ae:ca");  // the remote; the other bond is the keyboard
+  bleturner::setTextEntry(true);
+  for (int i = 0; i < 5; ++i) pass(elsewhere());
+  EXPECT_EQ(radio().creates, 1u);
+  EXPECT_GT(radio().polls, 0u) << "the SDK tries the bonds from poll()";
+  EXPECT_EQ(radio().armCalls, 0u) << "a selected reconnect would try the remote only";
+}
+
+TEST_F(TextEntryTest, EndlessConnectionTriesStopAfterTwoMinutesWithoutALink) {
+  bleturner::setTextEntry(true);
+  pass(elsewhere());
+  ASSERT_TRUE(radio().running);
+  // A try of 8 s, a pass between two tries, and so on: the 30 s idle clock never runs out.
+  const auto tries = [this](const int count) {
+    for (int i = 0; i < count && radio().running; ++i) {
+      radio().connecting = true;
+      pass(elsewhere());
+      radio().now += 8000;
+      pass(elsewhere());
+      radio().connecting = false;
+      pass(elsewhere());
+    }
+  };
+  tries(14);
+  EXPECT_TRUE(radio().running) << "112 s";
+  // A link starts the wait over.
+  radio().connected = true;
+  pass(elsewhere());
+  radio().now += 300000;
+  pass(elsewhere());
+  EXPECT_TRUE(radio().running);
+  radio().connected = false;
+  pass(elsewhere());
+  tries(14);
+  EXPECT_TRUE(radio().running) << "112 s after the link was lost";
+  tries(2);
+  EXPECT_FALSE(radio().running);
+  EXPECT_TRUE(bleturner::status().idleStopped);
+}
+
+TEST_F(TextEntryTest, TheNextTextScreenStartsAgainAfterAnIdleStop) {
+  bleturner::setTextEntry(true);
+  pass(elsewhere(7));
+  radio().now += bleturner::kIdleOffMs + 1;
+  pass(elsewhere(7));
+  radio().now += bleturner::kIdleOffMs + 1;
+  pass(elsewhere(7));
+  ASSERT_FALSE(radio().running);
+  for (int i = 0; i < 5; ++i) pass(elsewhere(7));
+  EXPECT_FALSE(radio().running) << "not on the same screen";
+  bleturner::setTextEntry(false);
+  pass(elsewhere(8));
+  EXPECT_FALSE(radio().running) << "not on a screen without text entry";
+  bleturner::setTextEntry(true);
+  pass(elsewhere(9));
+  EXPECT_TRUE(radio().running);
+  EXPECT_FALSE(bleturner::status().idleStopped);
+}
+
 TEST_F(TextEntryTest, LeavingTheScreenStopsOnTheScreenChange) {
   upAndLinked();
   EXPECT_TRUE(bleturner::beforeScreenChange(0, false));

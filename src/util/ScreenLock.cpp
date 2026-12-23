@@ -1,5 +1,6 @@
 #include "ScreenLock.h"
 
+#include <BoardConfig.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -52,6 +53,8 @@ std::string storedDigest() {
 bool hasPin() { return !storedDigest().empty(); }
 
 bool enabled() {
+  // The lock screen opens by touch only: a board without it could never be unlocked.
+  if (!BoardConfig::hasTouch()) return false;
   if (SETTINGS.lockMode == 2) return true;
   return SETTINGS.lockMode == 1 && hasPin();
 }

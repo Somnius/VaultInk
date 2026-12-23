@@ -115,6 +115,7 @@ class FontDownloadActivity final : public UiListActivity {
   DownloadJob job_;
   bool catalogDropped_ = false;
   bool swallowBackRelease_ = false;
+  bool swallowConfirmRelease_ = false;
 
   // Download progress
   size_t currentFileIndex_ = 0;

@@ -166,8 +166,10 @@ void SettingsActivity::buildList(const SettingsSection section, std::vector<Sett
   addAction(SettingsSection::Reader, StrId::STR_EXPERIMENTAL, SettingAction::Experimental);
   addAction(SettingsSection::Reader, StrId::STR_TYPOGRAPHY_ENGINE, SettingAction::TypographyEngine);
   addAction(SettingsSection::Reader, StrId::STR_READING_PRESETS, SettingAction::ReadingPresets);
-  addAction(SettingsSection::Display, StrId::STR_HOME_ROWS, SettingAction::HomeRows);
-  addAction(SettingsSection::Display, StrId::STR_HOME_ITEMS, SettingAction::HomeItems);
+  if (UITheme::supportsCoverGrid()) {  // only the VaultInk home reads these, and it needs PSRAM
+    addAction(SettingsSection::Display, StrId::STR_HOME_ROWS, SettingAction::HomeRows);
+    addAction(SettingsSection::Display, StrId::STR_HOME_ITEMS, SettingAction::HomeItems);
+  }
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_FORMATS, SettingAction::LibraryFormats);
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_TAB_ORDER, SettingAction::LibraryTabs);
   addAction(SettingsSection::Library, StrId::STR_CONVERT_COMICS, SettingAction::ComicConverter);
@@ -297,6 +299,13 @@ bool SettingsActivity::handleCustomInput() {
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
 }
 
+// The stored value of a list setting. Without PSRAM the UI Theme list has no VaultInk or cover grid home (VaultInk is
+// the default) and Lyra is drawn for them, so Lyra is the value to show.
+static uint8_t shownEnumValue(const SettingInfo& setting, const size_t count) {
+  const uint8_t value = SETTINGS.*(setting.valuePtr);
+  return setting.valuePtr == &CrossPointSettings::uiTheme && value >= count ? CrossPointSettings::LYRA : value;
+}
+
 void SettingsActivity::toggleSelectedSetting() {
   mappedInput.resetHomeButtonInput();
   const int selectedSetting = nav.selected;
@@ -320,8 +329,8 @@ void SettingsActivity::toggleSelectedSetting() {
   } else if (setting.type == SettingType::TOGGLE && setting.valueGetter && setting.valueSetter) {
     setting.valueSetter(setting.valueGetter() ? 0 : 1);  // a switch with its own rule (Hyphenation)
   } else if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
-    const uint8_t currentValue = SETTINGS.*(setting.valuePtr);
     const auto enumLabels = setting.enumLabels();
+    const uint8_t currentValue = shownEnumValue(setting, enumLabels.size());
     if (enumLabels.size() > 2) {
       const auto valuePtr = setting.valuePtr;
       optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
@@ -361,7 +370,7 @@ void SettingsActivity::toggleSelectedSetting() {
     }
     setting.valueSetter((cur + 1) % totalValues);
   } else if (setting.type == SettingType::VALUE && setting.valuePtr != nullptr) {
-    const int8_t currentValue = SETTINGS.*(setting.valuePtr);
+    const int currentValue = SETTINGS.*(setting.valuePtr);
     if (currentValue + setting.valueRange.step > setting.valueRange.max) {
       SETTINGS.*(setting.valuePtr) = setting.valueRange.min;
     } else {
@@ -750,8 +759,8 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
     // Guard like the valueGetter branch below: a corrupt/migrated settings
     // byte must not index past the enum table.
-    const uint8_t value = SETTINGS.*(setting.valuePtr);
     const auto enumLabels = setting.enumLabels();
+    const uint8_t value = shownEnumValue(setting, enumLabels.size());
     if (value >= enumLabels.size()) return "";
     return I18N.get(enumLabels[value]);
   }

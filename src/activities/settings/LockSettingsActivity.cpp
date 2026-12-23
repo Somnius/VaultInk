@@ -1,5 +1,6 @@
 #include "LockSettingsActivity.h"
 
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -37,6 +38,9 @@ constexpr StrId cornerNames[CORNER_COUNT] = {StrId::STR_LOCK_CORNER_ANY, StrId::
 constexpr StrId typeNames[] = {StrId::STR_LOCK_MODE_OFF, StrId::STR_LOCK_MODE_PIN, StrId::STR_LOCK_MODE_CORNER,
                                StrId::STR_LOCK_CHANGE_PIN};
 constexpr int HOLD_MAX = 10;
+
+// The MenuItem shown in the first row.
+int firstItem() { return BoardConfig::hasTouch() ? ITEM_TYPE : ITEM_OWNER_NAME; }
 }  // namespace
 
 LockSettingsActivity::LockSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -46,9 +50,11 @@ void LockSettingsActivity::onEnter() {
   UiListActivity::onEnter();
   for (int i = 0; i < ITEM_COUNT; i++) {
     rowItems_[i].label = I18N.get(menuNames[i]);
-    rowItems_[i].actionValue = static_cast<int16_t>(i);
+    rowItems_[i].actionValue = static_cast<int16_t>(i - firstItem());
   }
 }
+
+int LockSettingsActivity::listCount() const { return ITEM_COUNT - firstItem(); }
 
 const char* LockSettingsActivity::headerTitle() const { return tr(STR_LOCK_SCREEN); }
 
@@ -80,7 +86,7 @@ void LockSettingsActivity::activateIndex(const int index) {
   if (optionPopup.isActive()) return;
   nav.selected = index;
   app.clearTapFlash();
-  switch (index) {
+  switch (index + firstItem()) {
     case ITEM_TYPE: {
       // Off, PIN or corner. Picking PIN asks for a new one; a PIN already set can be changed from
       // the fourth option.
@@ -147,8 +153,8 @@ void LockSettingsActivity::buildScreen(UiScreen& screen) {
   rowItems_[ITEM_OWNER_PHONE].value = SETTINGS.ownerPhone[0] ? SETTINGS.ownerPhone : tr(STR_NOT_SET);
 
   fui::ListProps props;
-  props.items = rowItems_;
-  props.count = ITEM_COUNT;
+  props.items = rowItems_ + firstItem();
+  props.count = static_cast<uint16_t>(listCount());
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;

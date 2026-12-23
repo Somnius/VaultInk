@@ -39,8 +39,11 @@ void ReadingPresetsActivity::askGesturesAndSave(const int slot) {
   }
   // The popup has already handed its callback over, so the next one can be shown from inside it.
   static constexpr StrId kNoYes[] = {StrId::STR_NO, StrId::STR_YES};
-  optionPopup.show(StrId::STR_PRESET_INCLUDE_GESTURES, kNoYes, 2, 0,
-                   [this, slot](int idx) { askNameAndSave(slot, idx == 1); });
+  {
+    RenderLock lock(*this);  // the render task may still be drawing the first popup's strings
+    optionPopup.show(StrId::STR_PRESET_INCLUDE_GESTURES, kNoYes, 2, 0,
+                     [this, slot](int idx) { askNameAndSave(slot, idx == 1); });
+  }
   requestUpdate();
 }
 

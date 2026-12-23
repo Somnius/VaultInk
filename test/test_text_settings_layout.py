@@ -119,6 +119,8 @@ struct UiTabListActivity {
   virtual int activeTab() const = 0;
   fui::TabIndicator tabIndicator(int) const { return fui::TabIndicator::None; }
   int ringPos() const { return selected; }
+  bool tabStripFocused() const { return ringPos() == 0; }
+  bool tabsSpaceBetween = false;
   void buildTabBar(UiScreen&);
 };
 struct TextSettingsActivity : UiTabListActivity {

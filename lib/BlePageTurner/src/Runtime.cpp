@@ -34,6 +34,9 @@ constexpr uint32_t kRetryMs = 5000;
 constexpr uint8_t kRetryLimit = 6;
 // How long a starved chapter build waits for a start to settle, and for the radio to stop.
 constexpr uint32_t kBuildReleaseTimeoutMs = 3000;
+// A text-entry screen with nothing linked for this long stops the radio: the SDK tries the bonds without end
+// there, and each try resets the idle clock.
+constexpr uint32_t kTextEntryLinkMs = 120000;
 
 // One start at a time, across tasks. Written by the starter, read while the start task
 // finishes; the task clears it last.
@@ -72,6 +75,9 @@ uint32_t lastCleanupMs = 0;
 uint32_t idleSinceMs = 0;
 bool idleClockRunning = false;
 uint32_t idleAdvertisements = 0;
+// Since when a text-entry screen has had the radio up with nothing linked. Main loop only.
+bool textUnlinked = false;
+uint32_t textUnlinkedSinceMs = 0;
 // The linked remote's button table (learned, or the built-in default for its kind) and the
 // tap/hold decision still waiting.
 Router router;
@@ -320,7 +326,7 @@ bool serveReader() {
 // A text-entry screen in front with the radio up: every key press is typed into textinput::global(); nothing
 // turns a page, whatever the remote's table or the learned keys say. Releases carry nothing to type.
 void serveTextEntry() {
-  armReconnectOnce();
+  // No selected reconnect here: it would try the chosen remote only. Without one the SDK tries every bond in turn.
   port::poll();
   port::RawEdge raw;
   while (port::popRaw(raw)) {
@@ -427,6 +433,8 @@ void resetForTests() {
   idleSinceMs = 0;
   idleClockRunning = false;
   idleAdvertisements = 0;
+  textUnlinked = false;
+  textUnlinkedSinceMs = 0;
   router = Router();
   lastScene = Scene{};
   pairing = Pairing{};
@@ -468,6 +476,8 @@ bool tick(const Scene& scene) {
   bool acted = false;
   // A book visit starts: the book comes in front, or another visit of it does.
   const bool entered = s.where == Where::Reader && (lastScene.where != Where::Reader || s.visit != lastScene.visit);
+  const bool textEntered =
+      s.where == Where::TextEntry && (lastScene.where != Where::TextEntry || s.visit != lastScene.visit);
   lastScene = s;
   // Finish a stop in the background without blocking input.
   if (port::stopping() && port::nowMs() - lastCleanupMs >= 250) {
@@ -498,8 +508,11 @@ bool tick(const Scene& scene) {
     // The time to link counts from this visit, not from when a radio left up by the last one started.
     idleSinceMs = 0;
     idleClockRunning = false;
+    textUnlinked = false;
   }
   visit.id = s.visit;
+  // Each text screen looks for the keyboard anew, also after an idle stop on an earlier screen.
+  if (textEntered && text && config->enabled) radioIdleStopped.store(false, std::memory_order_relaxed);
   const bool requested = connectRequested;
   const bool buildPainted = rearmRequested.exchange(false, std::memory_order_relaxed);
   if (reader && config->enabled &&
@@ -578,8 +591,16 @@ bool tick(const Scene& scene) {
       idleAdvertisements = activity.advertisements;
       in.phase = Phase::Running;
       in.idleMs = now - idleSinceMs;
-      if (radioVerdict(in) == Why::IdleNoLink) {
-        say(false, "Radio idle for %u ms with nothing connected; stopping\n", kIdleOffMs);
+      if (!text || in.linked) {
+        textUnlinked = false;
+      } else if (!textUnlinked) {
+        textUnlinked = true;
+        textUnlinkedSinceMs = now;
+      }
+      const bool textGaveUp = textUnlinked && !activity.busy && now - textUnlinkedSinceMs >= kTextEntryLinkMs;
+      if (textGaveUp || radioVerdict(in) == Why::IdleNoLink) {
+        say(false, "Radio idle for %u ms with nothing connected; stopping\n",
+            textGaveUp ? kTextEntryLinkMs : kIdleOffMs);
         detail::stopForIdle();
         idleSinceMs = 0;
         idleClockRunning = false;
@@ -587,6 +608,7 @@ bool tick(const Scene& scene) {
     } else {
       idleSinceMs = 0;
       idleClockRunning = false;
+      textUnlinked = false;
     }
     if (reader && !attemptInFlight.load(std::memory_order_acquire) && port::running()) acted = serveReader();
     // At Home nothing takes a remote's presses; drop them rather than carry them into the next book.
