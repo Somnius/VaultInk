@@ -1,6 +1,5 @@
 #include "FocusActivity.h"
 
-#include <Habits.h>
 #include <HalHaptics.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -14,6 +13,7 @@
 #include <ctime>
 
 #include "CrossPointSettings.h"
+#include "LocalDay.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -98,7 +98,7 @@ void FocusActivity::load() {
       if (valueOf("phasestart=", value)) phaseStart = value;
     }
   }
-  const int64_t today = habits::dayFromEpoch(nowEpoch());
+  const int64_t today = localDay(nowEpoch());
   if (today != lastDay) {
     timer.resetToday();  // a new day starts from zero
     lastDay = today;

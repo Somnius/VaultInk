@@ -20,7 +20,9 @@ class HabitsActivity final : public Activity {
 
   void onEnter() override;
   void onExit() override;
-  void prepareForSleep() override { save(); }
+  void prepareForSleep() override {
+    if (dirty) save();
+  }
   void loop() override;
   void render(RenderLock&&) override;
 
@@ -28,7 +30,7 @@ class HabitsActivity final : public Activity {
   enum class Mode : uint8_t { Track, Remove };
 
   void load();
-  void save() const;
+  void save();
   void addHabit();
   bool handleTap(int x, int y);
   int rowCountTotal() const;
@@ -41,4 +43,6 @@ class HabitsActivity final : public Activity {
   habits::Day today = 0;
   bool clockSet = true;
   int top = 0;
+  bool loaded = false;  // the file was read, or there is none yet; otherwise nothing is saved
+  bool dirty = false;   // a change that is not on the card yet
 };

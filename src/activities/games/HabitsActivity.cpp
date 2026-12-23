@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <ctime>
 
+#include "LocalDay.h"
 #include "MappedInputManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
@@ -17,6 +18,7 @@
 
 namespace {
 constexpr char kPath[] = "/.vaultink/habits.txt";
+constexpr char kTmpPath[] = "/.vaultink/habits.txt.tmp";
 constexpr int kRowHeight = 96;
 constexpr int kBox = 38;
 constexpr int kBoxGap = 6;
@@ -32,35 +34,59 @@ void HabitsActivity::onEnter() {
   list = makeUniqueNoThrow<habits::HabitList>();
   const int64_t now = nowEpoch();
   clockSet = now > 1577836800;  // 2020-01-01: before that the clock was never set
-  today = habits::dayFromEpoch(now);
+  today = localDay(now);
   load();
   requestUpdate();
 }
 
 void HabitsActivity::onExit() {
-  save();
+  if (dirty) save();
   Activity::onExit();
 }
 
 void HabitsActivity::load() {
+  loaded = false;
+  dirty = false;
   if (!list) return;
   list->clear();
-  auto text = makeUniqueNoThrow<char[]>(habits::kFileCapacity + 1);
+  if (!Storage.exists(kPath)) {
+    // A power cut between the two steps of replaceFile leaves only the complete .tmp.
+    if (!Storage.exists(kTmpPath)) {
+      loaded = true;
+      return;
+    }
+    if (!Storage.rename(kTmpPath, kPath)) return;
+  }
   HalFile file;
-  if (!text || !Storage.exists(kPath) || !Storage.openFileForRead("HAB", kPath, file)) return;
-  const int n = file.read(text.get(), habits::kFileCapacity);
-  file.close();
-  if (n > 0) habits::parse(text.get(), static_cast<size_t>(n), *list);
+  if (!Storage.openFileForRead("HAB", kPath, file)) return;
+  const size_t size = std::min(file.size(), habits::kFileCapacity);
+  auto text = makeUniqueNoThrow<char[]>(size + 1);
+  if (!text || file.read(text.get(), size) != static_cast<int>(size)) {
+    LOG_ERR("HAB", "Could not read %u bytes", static_cast<unsigned>(size));
+    return;
+  }
+  habits::parse(text.get(), size, *list);
+  loaded = true;
 }
 
-void HabitsActivity::save() const {
-  if (!list) return;
-  auto text = makeUniqueNoThrow<char[]>(habits::kFileCapacity + 1);
+void HabitsActivity::save() {
+  // A list that could not be read must not replace the file.
+  if (!list || !loaded) return;
+  dirty = true;
+  const size_t size = habits::serialize(*list, nullptr, 0);
+  auto text = makeUniqueNoThrow<char[]>(size + 1);
   if (!text) return;
-  const size_t n = habits::serialize(*list, text.get(), habits::kFileCapacity + 1);
+  habits::serialize(*list, text.get(), size + 1);
   Storage.ensureDirectoryExists("/.vaultink");
   HalFile file;
-  if (Storage.openFileForWrite("HAB", kPath, file)) file.write(text.get(), std::min<size_t>(n, habits::kFileCapacity));
+  if (!Storage.openFileForWrite("HAB", kTmpPath, file)) return;
+  const bool written = file.write(text.get(), size) == size;
+  if (!file.close() || !written) {
+    LOG_ERR("HAB", "Could not save the habits");
+    Storage.remove(kTmpPath);
+    return;
+  }
+  dirty = !Storage.replaceFile(kTmpPath, kPath);
 }
 
 int HabitsActivity::rowCountTotal() const { return (list ? list->count : 0) + 2; }  // habits, Add, Remove/Done
@@ -123,6 +149,7 @@ void HabitsActivity::loop() {
     }
     return;
   }
+  if (!loaded) return;
   int x = 0;
   int y = 0;
   if (mappedInput.wasScreenTapped(x, y) && handleTap(x, y)) return;
@@ -171,12 +198,17 @@ void HabitsActivity::render(RenderLock&&) {
   const int width = renderer.getScreenWidth();
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, width, metrics.headerHeight}, tr(STR_HABITS_TITLE), nullptr);
   int y = metrics.topPadding + metrics.headerHeight + 24;
+  if (!loaded) {
+    renderer.drawText(UI_10_FONT_ID, 16, y, list ? tr(STR_FILE_OPEN_FAILED) : tr(STR_MEMORY_ERROR), true,
+                      EpdFontFamily::BOLD);
+    renderer.displayBuffer();
+    return;
+  }
   if (!clockSet) {
     renderer.drawText(UI_10_FONT_ID, 16, y, tr(STR_HABITS_SET_CLOCK), true, EpdFontFamily::BOLD);
     renderer.displayBuffer();
     return;
   }
-  if (!list) return;
   const int visible = std::max(1, (renderer.getScreenHeight() - 260) / kRowHeight);
   const int total = rowCountTotal();
   for (int row = top; row < total && row < top + visible; ++row) {

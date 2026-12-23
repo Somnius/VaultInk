@@ -102,7 +102,7 @@ struct Telemetry {
   uint32_t rideSeconds = 0;
   uint16_t alarmBits = 0;
   uint16_t faultCode = 0;
-  uint8_t rideMode = 0;
+  uint8_t rideMode = 0;   // Begode, Veteran, KingSong: as Command::PedalMode; other brands: the wheel's own number
   uint8_t lightMode = 0;  // 0 off, 1 on, 2 auto, 3 strobe
   bool charging = false;
   char model[24] = {};

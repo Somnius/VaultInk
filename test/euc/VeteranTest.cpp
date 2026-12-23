@@ -157,6 +157,25 @@ TEST(VeteranProtocol, OldFirmwareFrameWithoutCrc) {
   EXPECT_NEAR(out.pwm, 33.0f, 0.005f);
 }
 
+TEST(VeteranProtocol, PedalModeIsReportedOnTheCommandScale) {
+  // Old format: no CRC, so the raw byte can be set. The wheel counts 0 hard, 1 medium, 2 soft.
+  VeteranSimulator sim;
+  sim.setNewFormat(false);
+  sim.setFirmware(2015);
+  sim.tick(0, Telemetry{});
+  uint8_t buf[300];
+  size_t n = 0;
+  ASSERT_TRUE(sim.pop(buf, sizeof(buf), n));
+  for (const uint8_t raw : {uint8_t{0}, uint8_t{1}, uint8_t{2}}) {
+    buf[30] = 0;
+    buf[31] = raw;
+    VeteranProtocol p;
+    Telemetry out;
+    ASSERT_TRUE(feedChunked(p, std::vector<uint8_t>(buf, buf + n), 20, out));
+    EXPECT_EQ(out.rideMode, 2 - raw);
+  }
+}
+
 TEST(VeteranProtocol, RoundTripThroughSimulator) {
   struct Case {
     uint16_t firmware;

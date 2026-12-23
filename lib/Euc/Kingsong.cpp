@@ -185,7 +185,8 @@ bool KingsongProtocol::decodeFrame(Telemetry& t) {
       t.mark(F_TEMP_MOS);
       t.mark(F_BATTERY);
       if (f[15] == 0xE0) {
-        t.rideMode = f[14];
+        // The wheel counts 0 hard, 1 medium, 2 soft (eucKingsong.js:75 and 236)
+        t.rideMode = f[14] <= 2 ? 2 - f[14] : f[14];
         t.mark(F_RIDE_MODE);
       }
       return true;
@@ -312,6 +313,13 @@ bool KingsongProtocol::send(const Command c, const int value, Link& link) {
         fillRequest(f, kCmdLights);                // GarminEUCMenu2Delegate_generic.mc:274-279
         f[2] = static_cast<uint8_t>(kLightBase + kToWheel[value]);
         f[3] = 1;
+        if (value == 0) {
+          // The strobe has its own switch: "off" turns off both.
+          if (!link.write(f, kFrame)) {
+            return false;
+          }
+          fillRequest(f, kCmdStrobe);  // b2 = 0: off (eucConfig.mc dictStrobeMode)
+        }
       }
       return link.write(f, kFrame);
     case Command::RideLeds:
@@ -410,7 +418,7 @@ void KingsongSimulator::tick(const uint32_t nowMs, const Telemetry& t) {
   putU32swapped(f + 6, static_cast<uint32_t>(std::lround(t.totalKm * 1000.0f)));
   putU16le(f + 10, static_cast<uint16_t>(static_cast<int16_t>(std::lround(t.current * 100.0f))));
   putU16le(f + 12, static_cast<uint16_t>(std::lround(t.tempMos * 100.0f)));
-  f[14] = t.rideMode;
+  f[14] = t.rideMode <= 2 ? 2 - t.rideMode : t.rideMode;
   f[15] = 0xE0;
   push(f);
 

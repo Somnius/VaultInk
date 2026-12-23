@@ -136,7 +136,9 @@ void VeteranProtocol::decodeFrame(Telemetry& t) const {
   t.tempMos = s16be(f + 18) / 100.0f;
   const uint16_t fw = u16be(f + 28);
   std::snprintf(t.firmware, sizeof(t.firmware), "%u.%03u", fw / 1000u, fw % 1000u);
-  t.rideMode = static_cast<uint8_t>(u16be(f + 30) & 0xFF);  // 0 hard, 1 medium, 2 soft (eucConfig.mc dictPedalStatus)
+  // The wheel counts 0 hard, 1 medium, 2 soft (eucConfig.mc dictPedalStatus)
+  const uint8_t pedals = static_cast<uint8_t>(u16be(f + 30) & 0xFF);
+  t.rideMode = pedals <= 2 ? 2 - pedals : pedals;
   t.pwm = u16be(f + 34) / 100.0f;
   t.batteryPct = batteryPercentFromVoltage(t.voltage, fw >= kVeteranPattonFirmware ? 126.0f : 100.8f);
   t.mark(F_VOLTAGE);
@@ -242,7 +244,7 @@ void VeteranSimulator::tick(const uint32_t nowMs, const Telemetry& t) {
   putU16be(frame_ + 16, static_cast<uint16_t>(static_cast<int16_t>(std::lround(t.current / kVeteranCurrentScale))));
   putU16be(frame_ + 18, static_cast<uint16_t>(static_cast<int16_t>(std::lround(t.tempMos * 100.0f))));
   putU16be(frame_ + 28, firmware_);
-  putU16be(frame_ + 30, t.rideMode);
+  putU16be(frame_ + 30, t.rideMode <= 2 ? 2 - t.rideMode : t.rideMode);
   putU16be(frame_ + 34, static_cast<uint16_t>(std::lround(t.pwm * 100.0f)));
   size_ = static_cast<size_t>(payload) + 4;
   if (payload >= kVeteranCrcMinLen) {

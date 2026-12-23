@@ -186,6 +186,10 @@ Templates in `url`, `headers`, `body`, `dest`, and `toast` substitute:
 Unmatched variables substitute as nothing was replaced (the literal `{...}`
 text is sent), so servers should tolerate or reject malformed values.
 
+In a `body` that is a JSON object or array, `{event.*}` and `{meta.*}` values are
+escaped for use inside a JSON string (quotes, backslashes, control characters).
+`{token}` and `{cfg.*}`, and every other template, are inserted as they are.
+
 ## The book metadata sidecar
 
 Convention: a flat JSON file next to the book, `<book path>.meta.json`:
@@ -227,6 +231,9 @@ belongs on the service's server, keyed by the id in the sidecar.
   are removed, the rest wait for the next drain.
 - A corrupt queue line, or a line whose event no longer has a handler, counts
   as delivered — a manifest edit cannot wedge the queue.
+- A 400, 413, 415 or 422 answer is a permanent rejection: the event is logged
+  and dropped, so it cannot block the ones behind it. Any other failure
+  (including 404) keeps the event for the next drain.
 - The subscription table is rebuilt at boot. A plugin installed mid-session
   starts receiving events after the next restart.
 

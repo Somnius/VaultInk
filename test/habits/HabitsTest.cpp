@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "Habits.h"
+#include "LocalDay.h"
 
 using namespace habits;
 
@@ -345,4 +347,17 @@ TEST(HabitsFile, ParseDropsHabitsPastMax) {
   EXPECT_TRUE(parse(text.c_str(), text.size(), l));
   EXPECT_EQ(l.count, HabitList::kMax);
   EXPECT_STREQ(l.habits[HabitList::kMax - 1].name, "h15");
+}
+
+TEST(LocalDay, EndsAtLocalMidnight) {
+  const int64_t late = 1766271600;  // 2025-12-20 23:00 UTC
+  const auto dayIn = [](const char* tz, const int64_t epoch) {
+    setenv("TZ", tz, 1);
+    tzset();
+    return localDay(epoch);
+  };
+  EXPECT_EQ(dayIn("UTC0", late), dayFromDate(2025, 12, 20));
+  EXPECT_EQ(dayIn("EET-2EEST,M3.5.0/3,M10.5.0/4", late), dayFromDate(2025, 12, 21));
+  EXPECT_EQ(dayIn("EST5EDT,M3.2.0,M11.1.0", late + 2 * 3600), dayFromDate(2025, 12, 20));
+  dayIn("UTC0", late);
 }

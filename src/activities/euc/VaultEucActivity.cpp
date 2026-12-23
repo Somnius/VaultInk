@@ -88,15 +88,24 @@ float nextChoice(const float (&choices)[N], const float current) {
   return choices[(at + 1) % N];
 }
 
-euc::DateTime nowDateTime() {
-  int64_t now = trustedtime::trustedNow();
-  if (now <= 0) now = static_cast<int64_t>(time(nullptr));
-  return euc::fromEpochSeconds(now);
-}
-
 int64_t nowEpoch() {
   const int64_t now = trustedtime::trustedNow();
   return now > 0 ? now : static_cast<int64_t>(time(nullptr));
+}
+
+// Wall-clock time in the clock's time zone.
+euc::DateTime localDateTime(const int64_t epoch) {
+  const time_t t = static_cast<time_t>(epoch);
+  struct tm local{};
+  localtime_r(&t, &local);
+  euc::DateTime out;
+  out.year = static_cast<uint16_t>(local.tm_year + 1900);
+  out.month = static_cast<uint8_t>(local.tm_mon + 1);
+  out.day = static_cast<uint8_t>(local.tm_mday);
+  out.hour = static_cast<uint8_t>(local.tm_hour);
+  out.minute = static_cast<uint8_t>(local.tm_min);
+  out.second = static_cast<uint8_t>(local.tm_sec);
+  return out;
 }
 
 const char* lightName(const uint8_t mode) {
@@ -188,11 +197,14 @@ void VaultEucActivity::loadFiles() {
         euc::UnitSettings{prefs.units.speed, prefs.units.temp,
                           prefs.units.speed == euc::SpeedUnit::Mph ? euc::DistanceUnit::Mi : euc::DistanceUnit::Km};
   }
-  auto text = makeUniqueNoThrow<char[]>(euc::kPresetFileCapacity + 1);
-  if (text && Storage.exists(kPresetPath) && Storage.openFileForRead("EUC", kPresetPath, file)) {
-    const int n = file.read(text.get(), euc::kPresetFileCapacity);
-    file.close();
-    if (n > 0) euc::parsePresets(text.get(), static_cast<size_t>(n), presets);
+  presetsLoaded = !Storage.exists(kPresetPath);
+  if (!presetsLoaded && Storage.openFileForRead("EUC", kPresetPath, file)) {
+    const size_t size = std::min(file.size(), euc::kPresetFileCapacity);
+    auto text = makeUniqueNoThrow<char[]>(size + 1);
+    if (text && file.read(text.get(), size) == static_cast<int>(size)) {
+      euc::parsePresets(text.get(), size, presets);
+      presetsLoaded = true;
+    }
   }
 }
 
@@ -212,6 +224,7 @@ void VaultEucActivity::savePrefs() const {
 }
 
 void VaultEucActivity::savePresets() const {
+  if (!presetsLoaded) return;  // a list that could not be read must not replace the file
   auto text = makeUniqueNoThrow<char[]>(euc::kPresetFileCapacity + 1);
   if (!text) return;
   const int n = euc::serializePresets(presets, text.get(), euc::kPresetFileCapacity);
@@ -322,23 +335,25 @@ void VaultEucActivity::connectEntry(const euc::ScanEntry& entry, const Brand bra
   startRadio();
   target = entry;
   targetBrand = brand;
+  live = Telemetry{};
+  shown = Telemetry{};
+  gotTelemetry = false;
+  strobeOn = false;
+  lastAlarm = euc::AlarmKind::None;
   active = transportFor(entry);
   if (!active || active->state() == LinkState::Off) {
     // No radio (it did not start): say it on the Dash screen through the empty state.
     active = nullptr;
+    go(Screen::Dash);
     return;
   }
   protocol = euc::makeProtocol(brand);
   if (!protocol) return;
-  live = Telemetry{};
-  shown = Telemetry{};
   alarms.setThresholds(prefs.alarms);
   alarms.reset();
   stats.reset();
-  gotTelemetry = false;
   linkWanted = true;
   reconnectTries = 0;
-  lastAlarm = euc::AlarmKind::None;
   active->connect(target, protocol->profile(), brand);
   connectedAt = 0;
   go(Screen::Dash);
@@ -435,7 +450,7 @@ void VaultEucActivity::onTelemetry(const uint32_t nowMs) {
 
 void VaultEucActivity::openRideLog() {
   if (!live.has(euc::F_SPEED) && !live.has(euc::F_VOLTAGE)) return;
-  const euc::DateTime when = nowDateTime();
+  const euc::DateTime when = localDateTime(nowEpoch());
   const char* nick = activePreset >= 0 && activePreset < presets.count ? presets.wheels[activePreset].nickname : "ride";
   std::snprintf(rideNick, sizeof(rideNick), "%s", nick);
   euc::ridelog::fileName(rideFileName, sizeof(rideFileName), rideNick, when);
@@ -461,7 +476,7 @@ void VaultEucActivity::openRideLog() {
 void VaultEucActivity::writeRideLine(const uint32_t) {
   if (!ride) return;
   char line[euc::ridelog::kMaxLine];
-  const int n = euc::ridelog::formatLine(line, sizeof(line), live, nowDateTime());
+  const int n = euc::ridelog::formatLine(line, sizeof(line), live, localDateTime(nowEpoch()));
   ride->file.write(line, static_cast<size_t>(std::min<int>(n, sizeof(line) - 1)));
   if (++ride->lines % 10 == 0) ride->file.flush();
 }
@@ -473,10 +488,39 @@ void VaultEucActivity::closeRideLog() {
   ride.reset();
 }
 
-void VaultEucActivity::sendCommand(const Command command, const int value) {
+bool VaultEucActivity::sendCommand(const Command command, const int value) {
+  if (!active || !protocol || active->state() != LinkState::Connected) return false;
+  if (!euc::session::commandAllowed(command, live)) return false;  // moving (or speed unknown): refused
+  return protocol->send(command, value, *active);
+}
+
+// Steps to the next light mode this brand takes. The mode sent is kept in live for the wheels that do not report it;
+// for the others the next telemetry replaces it.
+void VaultEucActivity::nextLight() {
   if (!active || !protocol || active->state() != LinkState::Connected) return;
-  if (!euc::session::commandAllowed(command, live)) return;  // moving (or speed unknown): refused
-  protocol->send(command, value, *active);
+  if (!euc::session::commandAllowed(Command::Lights, live)) return;
+  // A mode the brand does not have is refused before anything is written. A write that fails is not that: the
+  // wheel must not get another mode than the one asked for.
+  struct TriedLink final : euc::Link {
+    explicit TriedLink(euc::Link& target) : link(target) {}
+    bool write(const uint8_t* data, const size_t size) override {
+      tried = true;
+      return link.write(data, size);
+    }
+    euc::Link& link;
+    bool tried = false;
+  } link(*active);
+  const int current = strobeOn ? 3 : live.lightMode;
+  for (int step = 1; step < 4; ++step) {
+    const int next = (current + step) % 4;
+    if (!protocol->send(Command::Lights, next, link)) {
+      if (link.tried) return;
+      continue;
+    }
+    live.lightMode = static_cast<uint8_t>(next);
+    strobeOn = next == 3;
+    return;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -558,7 +602,8 @@ void VaultEucActivity::buildRows() {
     case Screen::More: {
       const bool connected = protocol && active && active->state() == LinkState::Connected;
       if (connected) {
-        if (protocol->supports(Command::Lights)) addRow(tr(STR_EUC_LIGHTS), lightName(live.lightMode), TAG_LIGHTS);
+        if (protocol->supports(Command::Lights))
+          addRow(tr(STR_EUC_LIGHTS), lightName(strobeOn ? 3 : live.lightMode), TAG_LIGHTS);
         if (protocol->supports(Command::Horn)) addRow(tr(STR_EUC_HORN), "", TAG_HORN);
         if (protocol->supports(Command::Beep)) addRow(tr(STR_EUC_BEEP), "", TAG_BEEP);
         if (protocol->supports(Command::PedalMode)) addRow(tr(STR_EUC_PEDAL), tr(STR_EUC_STOPPED_ONLY), TAG_PEDAL);
@@ -576,7 +621,7 @@ void VaultEucActivity::buildRows() {
     case Screen::Rides:
       loadRideIndex();
       for (int i = 0; i < historyCount; ++i) {
-        const euc::DateTime d = euc::fromEpochSeconds(history[i].start);
+        const euc::DateTime d = localDateTime(history[i].start);
         std::snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u", d.year, d.month, d.day, d.hour, d.minute);
         char km[24];
         euc::formatDistance(km, sizeof(km), history[i].km, units.distance);
@@ -642,6 +687,8 @@ void VaultEucActivity::finishAdding(const char* nickname) {
   WheelPreset preset;
   std::snprintf(preset.nickname, sizeof(preset.nickname), "%s", nickname);
   std::snprintf(preset.maker, sizeof(preset.maker), "%s", picked.demo ? "Demo" : pickedMaker);
+  // A demo wheel skips the model screen.
+  std::snprintf(preset.model, sizeof(preset.model), "%s", picked.demo ? "" : pickedModel);
   std::snprintf(preset.address, sizeof(preset.address), "%s", picked.addr);
   preset.addressType = picked.addrType;
   preset.brand = targetBrand;
@@ -705,6 +752,7 @@ void VaultEucActivity::activate(const int tag) {
       const size_t n = euc::catalog::modelsOf(pickedMaker, list, 48);
       if (tag >= 0 && static_cast<size_t>(tag) < n) {
         targetBrand = list[tag]->brand;
+        std::snprintf(pickedModel, sizeof(pickedModel), "%s", list[tag]->name);
         char suggestion[24];
         std::snprintf(suggestion, sizeof(suggestion), "%s", list[tag]->name);
         auto keyboard =
@@ -774,7 +822,7 @@ void VaultEucActivity::activate(const int tag) {
     case Screen::More:
       switch (tag) {
         case TAG_LIGHTS:
-          sendCommand(Command::Lights, (live.lightMode + 1) % 4);
+          nextLight();
           break;
         case TAG_HORN:
           sendCommand(Command::Horn, 0);
@@ -1114,7 +1162,7 @@ void VaultEucActivity::drawRide() const {
   if (historyPick < 0 || historyPick >= historyCount) return;
   const HistoryEntry& e = history[historyPick];
   const UnitSettings u = prefs.units;
-  const euc::DateTime d = euc::fromEpochSeconds(e.start);
+  const euc::DateTime d = localDateTime(e.start);
   int y = metrics.topPadding + metrics.headerHeight + 24;
   char line[64];
   char value[24];
@@ -1157,7 +1205,7 @@ void VaultEucActivity::render(RenderLock&&) {
       drawRide();
       break;
     case Screen::Wheels:
-      drawList(tr(STR_EUC_TITLE), wifiWasOn ? tr(STR_EUC_WIFI_OFF) : "");
+      drawList(tr(STR_EUC_TITLE), !presetsLoaded ? tr(STR_FILE_OPEN_FAILED) : (wifiWasOn ? tr(STR_EUC_WIFI_OFF) : ""));
       break;
     case Screen::Remove:
       drawList(tr(STR_EUC_REMOVE_WHEEL), tr(STR_EUC_TAP_REMOVE));

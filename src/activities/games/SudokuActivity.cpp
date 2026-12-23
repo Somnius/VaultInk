@@ -110,12 +110,15 @@ int SudokuActivity::cellAt(const int x, const int y) const {
   return col < 9 && row < 9 ? row * 9 + col : -1;
 }
 
+bool SudokuActivity::allPlaced(const uint8_t digit) const {
+  return std::count_if(game.board.cells.begin(), game.board.cells.end(),
+                       [digit](const sudoku::Cell& c) { return c.value == digit; }) >= 9;
+}
+
 void SudokuActivity::pressDigit(const uint8_t digit, const bool forceValue) {
   if (solved) return;
   if (!(notesMode && !forceValue)) {
-    const auto placed = std::count_if(game.board.cells.begin(), game.board.cells.end(),
-                                      [digit](const sudoku::Cell& c) { return c.value == digit; });
-    if (placed >= 9 && game.board.cells[selected].value != digit) return;  // all nine are on the board
+    if (allPlaced(digit) && game.board.cells[selected].value != digit) return;  // all nine are on the board
   }
   const bool changed =
       (notesMode && !forceValue) ? sudoku::toggleNote(game, selected, digit) : sudoku::setValue(game, selected, digit);
@@ -203,12 +206,14 @@ void SudokuActivity::handleButtons() {
     if (solved) {
       startNew();
     } else {
-      const uint8_t current = game.board.cells[selected].value;
       if (!game.board.cells[selected].given) {
-        if (current >= 9) {
+        // The next digit that still has a place on the board; after the last one the cell is empty again.
+        uint8_t next = game.board.cells[selected].value + 1;
+        while (next <= 9 && allPlaced(next)) ++next;
+        if (next > 9) {
           sudoku::clearCell(game, selected);
         } else {
-          pressDigit(static_cast<uint8_t>(current + 1), true);
+          pressDigit(next, true);
         }
       }
     }

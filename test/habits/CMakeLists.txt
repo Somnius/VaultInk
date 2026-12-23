@@ -5,6 +5,7 @@ add_executable(HabitsTest
 
 target_include_directories(HabitsTest PRIVATE
   ${REPO_ROOT}/lib/Habits
+  ${REPO_ROOT}/src/activities/games
 )
 
 target_link_libraries(HabitsTest PRIVATE

@@ -261,29 +261,66 @@ bool loadDrainManifest(const Subscriber& sub, DrainManifest& out) {
   return true;
 }
 
+// True for a body template that is a JSON object or array. One that starts with a placeholder ("{event.book}") is not.
+bool isJsonTemplate(const std::string& tpl) {
+  constexpr const char* SPACE = " \t\r\n";
+  const size_t first = tpl.find_first_not_of(SPACE);
+  if (first == std::string::npos) return false;
+  if (tpl[first] == '[') return true;
+  if (tpl[first] != '{') return false;
+  const size_t second = tpl.find_first_not_of(SPACE, first + 1);
+  return second != std::string::npos && (tpl[second] == '"' || tpl[second] == '}');
+}
+
+std::string jsonEscaped(const std::string& value) {
+  std::string out;
+  out.reserve(value.size());
+  for (const char c : value) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (static_cast<unsigned char>(c) < 0x20) {
+      char code[8];
+      snprintf(code, sizeof(code), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+      out += code;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 // {token}, {cfg.*}, {meta.*}, and {event.*} from the queued line's vars
 // object. `config` and `meta` hold pre-built patterns ("{cfg.KEY}" /
 // "{meta.KEY}") so the keys are not re-concatenated for every template.
+// With `json` the {meta.*} and {event.*} values are escaped for a JSON string.
 std::string drainSubstituted(std::string tpl, const std::string& token, const pluginhttp::Headers& config,
-                             const pluginhttp::Headers& meta, JsonVariantConst vars, const long long ts,
-                             const char* id) {
+                             const pluginhttp::Headers& meta, JsonVariantConst vars, const long long ts, const char* id,
+                             const bool json = false) {
   pluginhttp::substituteAll(tpl, "{token}", token);
   for (const auto& kv : config) pluginhttp::substituteAll(tpl, kv.first.c_str(), kv.second);
-  for (const auto& kv : meta) pluginhttp::substituteAll(tpl, kv.first.c_str(), kv.second);
+  for (const auto& kv : meta)
+    pluginhttp::substituteAll(tpl, kv.first.c_str(), json ? jsonEscaped(kv.second) : kv.second);
   char tsBuf[16];
   snprintf(tsBuf, sizeof(tsBuf), "%lld", ts);
   pluginhttp::substituteAll(tpl, "{event.ts}", tsBuf);
   pluginhttp::substituteAll(tpl, "{event.id}", id);
   for (JsonPairConst kv : vars.as<JsonObjectConst>()) {
+    const std::string value = pluginhttp::variantToString(kv.value());
     pluginhttp::substituteAll(tpl, (std::string("{event.") + kv.key().c_str() + "}").c_str(),
-                              pluginhttp::variantToString(kv.value()));
+                              json ? jsonEscaped(value) : value);
   }
   return tpl;
 }
 
-// Replays one queued line. True = delivered (drop the line); false = transport
-// or auth failure (keep it for the next drain). A line with no matching
-// handler counts as delivered so a manifest edit can't wedge the queue.
+// The server read the request and will never accept it. Not 404: a mistyped or
+// temporarily missing server route must not empty the queue.
+bool isPermanentRejection(const int status) { return status == 400 || status == 413 || status == 415 || status == 422; }
+
+// Replays one queued line. True = drop the line (delivered, or permanently
+// rejected); false = transport, auth or server failure (keep it for the next
+// drain). A line with no matching handler counts as delivered so a manifest
+// edit can't wedge the queue.
 // `token` is shared across the drain: a 401-minted refresh persists to the
 // remaining lines instead of re-minting per line.
 bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::string& token,
@@ -315,6 +352,7 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
     for (auto& kv : meta) kv.first = "{meta." + kv.first + "}";
   }
 
+  const bool jsonBody = isJsonTemplate(handler->req.body);
   const auto run = [&](const std::string& tok) {
     pluginhttp::Headers headers;
     headers.reserve(handler->req.headers.size());
@@ -336,7 +374,7 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
       const std::string tmp = dest + ".part";
       const int st = pluginhttp::requestToFile(
           nullptr, drainSubstituted(handler->req.url, tok, config, meta, vars, ts, id), handler->req.method,
-          drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id), headers, tmp.c_str(),
+          drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id, jsonBody), headers, tmp.c_str(),
           MAX_EVENT_DOWNLOAD);
       if (st >= 200 && st < 300) {
         // rename won't overwrite an existing file, so park the old dest as a
@@ -365,9 +403,10 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
       return st;
     }
     String response;
-    return pluginhttp::request(
-        nullptr, drainSubstituted(handler->req.url, tok, config, meta, vars, ts, id), handler->req.method,
-        drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id), headers, response, MAX_EVENT_RESPONSE);
+    return pluginhttp::request(nullptr, drainSubstituted(handler->req.url, tok, config, meta, vars, ts, id),
+                               handler->req.method,
+                               drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id, jsonBody), headers,
+                               response, MAX_EVENT_RESPONSE);
   };
 
   int status = run(token);
@@ -389,6 +428,10 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
       token = minted;
       status = run(token);
     }
+  }
+  if (isPermanentRejection(status)) {
+    LOG_ERR("PEVT", "%s rejected with %d; dropped", EVENT_NAMES[e], status);
+    return true;
   }
   if (status < 200 || status >= 300) return false;
 

@@ -104,7 +104,8 @@ class VaultEucActivity final : public Activity {
   void openRideLog();
   void writeRideLine(uint32_t nowMs);
   void closeRideLog();
-  void sendCommand(euc::Command command, int value);
+  bool sendCommand(euc::Command command, int value);
+  void nextLight();
   void finishAdding(const char* nickname);
   void cycleThreshold(int tag);
   euc::Transport* transportFor(const euc::ScanEntry& entry) const;
@@ -120,7 +121,8 @@ class VaultEucActivity final : public Activity {
 
   Prefs prefs;
   euc::PresetFile presets;
-  int activePreset = -1;  // index in presets while a wheel is open
+  bool presetsLoaded = false;  // the file was read, or there is none yet; otherwise it is not overwritten
+  int activePreset = -1;       // index in presets while a wheel is open
 
   std::unique_ptr<euc::Transport> radio;
   std::unique_ptr<euc::Transport> fake;
@@ -133,6 +135,7 @@ class VaultEucActivity final : public Activity {
   uint32_t lastScanPoll = 0;
   euc::ScanEntry picked;  // the scan result being added
   char pickedMaker[16] = {};
+  char pickedModel[24] = {};
   char makers[16][16] = {};
   int makerCount = 0;
 
@@ -149,6 +152,7 @@ class VaultEucActivity final : public Activity {
   int reconnectTries = 0;
   bool linkWanted = false;
   bool gotTelemetry = false;
+  bool strobeOn = false;  // no wheel reports the strobe
   uint32_t renders = 0;
 
   // Ride log

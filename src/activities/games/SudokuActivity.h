@@ -34,6 +34,7 @@ class SudokuActivity final : public Activity {
   void save() const;
   void tick();
   void pressDigit(uint8_t digit, bool forceValue = false);
+  bool allPlaced(uint8_t digit) const;
   void pressTool(Tool tool);
   bool handleTap(int x, int y);
   void handleButtons();

@@ -162,6 +162,19 @@ TEST(KingsongProtocol, LiveFrameFieldsAndWordSwappedTotal) {
   EXPECT_FALSE(t.has(F_PWM));
 }
 
+TEST(KingsongProtocol, PedalModeIsReportedOnTheCommandScale) {
+  KingsongProtocol p;
+  Telemetry t;
+  auto f = request(0xA9);
+  f[15] = 0xE0;
+  f[14] = 0;  // hard on the wheel
+  ASSERT_TRUE(p.feed(f.data(), f.size(), t));
+  EXPECT_EQ(t.rideMode, 2);
+  f[14] = 2;  // soft on the wheel
+  ASSERT_TRUE(p.feed(f.data(), f.size(), t));
+  EXPECT_EQ(t.rideMode, 0);
+}
+
 TEST(KingsongProtocol, TripCpuLimitsAndAlarmFrames) {
   KingsongProtocol p;
   Telemetry t;
@@ -364,6 +377,8 @@ TEST(KingsongProtocol, CommandsEncodeTheDocumentedFrames) {
   ASSERT_TRUE(one(Command::Lights, 0));
   lights[2] = 0x13;  // off
   EXPECT_EQ(link.writes.at(0), lights);
+  ASSERT_EQ(link.writes.size(), 2u);
+  EXPECT_EQ(link.writes.at(1), request(0x53));  // and the strobe off
   ASSERT_TRUE(one(Command::Lights, 2));
   lights[2] = 0x14;  // auto
   EXPECT_EQ(link.writes.at(0), lights);
