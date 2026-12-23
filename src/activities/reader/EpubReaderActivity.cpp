@@ -236,6 +236,9 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
     return;
   }
 
+  bool bookmarksMoved = false;
+  BookmarkFile::moveFor(srcPath, dstPath, bookmarksMoved);
+
   const std::string newCachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(dstPath));
   bool cacheMoved = false;
   if (!oldCachePath.empty() && Storage.exists(oldCachePath.c_str())) {
@@ -256,6 +259,13 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
 // A button contact is closed right now. Reads the Xteink ADC ladder and power pin only; on other
 // boards a press stops the build once the loop has debounced it.
 bool buttonContactClosed() { return gpio.rawInputActive(); }
+
+// Rows of the reader menu that do nothing without a laid out page.
+bool menuActionNeedsPage(const EpubReaderMenuActivity::MenuAction action) {
+  using MA = EpubReaderMenuActivity::MenuAction;
+  return action == MA::TOGGLE_BOOKMARK || action == MA::SAVE_CLIPPING || action == MA::DICTIONARY ||
+         action == MA::FOOTNOTES || action == MA::GO_TO_PAGE || action == MA::BOOK_MAP || action == MA::DISPLAY_QR;
+}
 
 }  // namespace
 
@@ -629,8 +639,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, int initialY, co
       currentPageVisibleOffset = section->getVisibleTextOffsetForPage(endPage);
     }
     if (clipping.action == ClippingResult::Action::Bookmark) {
-      addBookmark();
-      showBookmarkMessage = true;
+      showBookmarkMessage = addBookmark();
       bookmarkMessageTime = millis();
       requestUpdate();
       return;
@@ -741,6 +750,9 @@ void EpubReaderActivity::openClippings() {
 }
 
 void EpubReaderActivity::loop() {
+  // A screen change asked for on an earlier pass is still waiting (for the Bluetooth radio to stop): this book is on
+  // its way out, and a KOReader sync has already released it.
+  if (!activityManager.isForegroundReader()) return;
   if (loadFailurePopup.isActive()) {
     loadFailurePopup.handleInput(mappedInput, [this] { requestUpdate(); });
     return;
@@ -752,6 +764,9 @@ void EpubReaderActivity::loop() {
 
   rememberBookOnceRendered();
 
+  // A tilt under a menu drawn over the page must not turn it once the menu closes.
+  if (hasOpenMenu()) halTiltSensor.clearPendingEvents();
+
   // The Quick Menu owns all input while it is up; the row picked there runs on the pass after it closed.
   if (quickMenuPopup.isActive()) {
     quickMenuPopup.handleInput(mappedInput, [this] { requestUpdate(); });
@@ -761,6 +776,19 @@ void EpubReaderActivity::loop() {
     const gestures::Action picked = pendingQuickAction;
     pendingQuickAction = gestures::None;
     if (runReaderAction(picked)) return;
+  }
+
+  // A row of the list menu that needs the page, picked while the page was not laid out.
+  if (menuActionWaiting.load()) {
+    bool ready = false;
+    {
+      RenderLock lock(RenderLock::Mode::Try);
+      ready = lock.ownsLock() && section;
+    }
+    if (ready) {
+      onReaderMenuConfirm(waitingMenuAction);
+      return;
+    }
   }
 
   // The radio stopped for a chapter build: once the render task has let go of the lock, that page
@@ -853,7 +881,10 @@ void EpubReaderActivity::loop() {
   }
 
   if (atEndOfBook) {
-    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
+    // Books only: a note, or anything else in a vault, stays there, and of a PDF only the converted text is open.
+    const std::string& path = epub->getPath();
+    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(path) && !isVaultNote() &&
+                            !vaultpaths::isUnderVaults(path) && !TxtToHtml::isPdfText(path);
   } else {
     pendingReadFolderMove = false;
   }
@@ -1007,8 +1038,7 @@ void EpubReaderActivity::loop() {
   if (confirmLongPressed) {
     switch (SETTINGS.longPressMenuFunction) {
       case CrossPointSettings::LP_MENU_BOOKMARK:
-        addBookmark();
-        showBookmarkMessage = true;
+        showBookmarkMessage = addBookmark();
         bookmarkMessageTime = millis();
         requestUpdate();
         break;
@@ -1041,8 +1071,7 @@ void EpubReaderActivity::loop() {
     switch (mappedInput.homeButtonAction()) {
       case HomeButtonAction::Bookmark:
         if (!showBookmarkMessage) {
-          addBookmark();
-          showBookmarkMessage = true;
+          showBookmarkMessage = addBookmark();
           bookmarkMessageTime = millis();
           requestUpdate();
         }
@@ -1396,6 +1425,14 @@ int EpubReaderActivity::currentTocIndex() const {
 void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action) {
   // Any menu action but the search itself ends the look at the hits: the page it lands on is read normally.
   if (search.active && action != EpubReaderMenuActivity::MenuAction::SEARCH_BOOK) setSearchActive(false);
+  // The chapter list, Text settings and a turned screen release the page: lay it out again first, loop() then runs
+  // the action. The end-of-book screen has no page to wait for.
+  menuActionWaiting = !section && menuActionNeedsPage(action) && !isAtEndOfBook();
+  if (menuActionWaiting.load()) {
+    waitingMenuAction = action;
+    requestUpdate();
+    return;
+  }
   auto progressChangeResultHandler = [this](const ActivityResult& result) {
     loadCachedBookmarks();
     if (result.isCancelled) {
@@ -1581,10 +1618,10 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
       {
         RenderLock lock;
-        if (epub && section) {
+        if (epub) {
           uint16_t backupSpine = currentSpineIndex;
-          uint16_t backupPage = section->currentPage;
-          uint16_t backupPageCount = section->pageCount;
+          uint16_t backupPage = section ? section->currentPage : nextPageNumber;
+          uint16_t backupPageCount = section ? section->pageCount : cachedChapterTotalPageCount;
           section.reset();
           epub->clearCacheKeepHidden();  // the hidden chapters are the reader's choice, like the place saved below
           if (!saveProgress(backupSpine, backupPage, backupPageCount)) {
@@ -1714,6 +1751,7 @@ bool EpubReaderActivity::launchKOReaderSync() {
   // and drains that outbox; a failed join exits back to the reader with the
   // events still queued.
   if (!KOREADER_STORE.hasCredentials()) {
+    pendingReadFolderMove = false;  // the way back opens the book by this path
     activityManager.replaceActivity(std::make_unique<KOReaderSyncActivity>(
         renderer, mappedInput, epub->getPath(), getCurrentPosition(), SavedProgressPosition{}, "",
         /*pluginEventsOnly=*/true));
@@ -1825,6 +1863,7 @@ void EpubReaderActivity::launchSendHighlights(const uint8_t destination) {
     LOG_ERR("EXP", "OOM: send highlights activity");
     return;
   }
+  pendingReadFolderMove = false;  // the send and the way back use the book's present path
   // Replacing the reader frees its memory for Wi-Fi and TLS; the way back is a restart into the book.
   activityManager.replaceActivity(std::move(send));
 }
@@ -1833,7 +1872,9 @@ void EpubReaderActivity::launchWikipediaLookup(std::string text) {
   if (!epub) return;
   flushReaderSession();
   // The way back is a restart into the book, so the position must be on the card first (as for a KOReader sync).
-  if (section && !saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
+  // During a search the page is a hit: the card keeps the place from before it.
+  if (!search.active && section &&
+      !saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
     LOG_ERR("WIKI", "Position could not be saved before the lookup");
   }
   // The book's own language picks the Wikipedia; the UI language is next, then English.
@@ -1845,6 +1886,7 @@ void EpubReaderActivity::launchWikipediaLookup(std::string text) {
     LOG_ERR("WIKI", "OOM: Wikipedia lookup activity");
     return;
   }
+  pendingReadFolderMove = false;  // the way back opens the book by this path
   // Replacing the reader frees its memory for Wi-Fi and TLS; the way back is a restart into the book.
   activityManager.replaceActivity(std::move(lookup));
 }
@@ -1853,7 +1895,8 @@ void EpubReaderActivity::launchTranslateLookup(std::string text) {
   if (!epub) return;
   flushReaderSession();
   // The way back is a restart into the book, so the position must be on the card first (as for a Wikipedia lookup).
-  if (section && !saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
+  if (!search.active && section &&
+      !saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
     LOG_ERR("TRN", "Position could not be saved before the translation");
   }
   // From the book's own language into the menu language (a book in the menu language: into English).
@@ -1865,6 +1908,7 @@ void EpubReaderActivity::launchTranslateLookup(std::string text) {
     LOG_ERR("TRN", "OOM: translation lookup activity");
     return;
   }
+  pendingReadFolderMove = false;  // the way back opens the book by this path
   // Replacing the reader frees its memory for Wi-Fi and TLS; the way back is a restart into the book.
   activityManager.replaceActivity(std::move(lookup));
 }
@@ -1922,6 +1966,12 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 }
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
+  // The end-of-book screen: a Bluetooth remote comes straight here, the keys go through handleEndOfBookPageTurn.
+  if (isAtEndOfBook()) {
+    lastPageTurnTime = millis();
+    if (!isForwardTurn) onReturnFromEndOfBook();
+    return !isForwardTurn;
+  }
   if (!section) return false;
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
@@ -1977,6 +2027,10 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
 }
 
 bool EpubReaderActivity::skipPages(int amount) {
+  if (isAtEndOfBook()) {
+    if (amount <= 0) onReturnFromEndOfBook();
+    return amount <= 0;
+  }
   if (!section) return false;
   bleturner::acknowledgeLinkNote();
   if (amount > 0) {
@@ -2105,6 +2159,7 @@ bool EpubReaderActivity::isAtEndOfBook() const { return epub && currentSpineInde
 void EpubReaderActivity::onReturnFromEndOfBook() {
   if (epub && epub->getSpineItemsCount() > 0) {
     currentSpineIndex = epub->getSpineItemsCount() - 1;
+    if (section) return;  // the last chapter, still on its last page
     nextPageNumber = 0;
     pendingPageJump = std::numeric_limits<uint16_t>::max();
   }
@@ -2357,6 +2412,7 @@ void EpubReaderActivity::renderBook() {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
     automaticPageTurnActive = false;
+    menuActionWaiting = false;
   };
 
   if (currentSpineIndex < 0) currentSpineIndex = 0;
@@ -2670,6 +2726,7 @@ void EpubReaderActivity::renderBook() {
       if (giveUp) {
         LOG_ERR("ERS", "Page load retry limit reached, aborting");
         pageLoadRetryCount = 0;
+        menuActionWaiting = false;
         renderer.clearScreen();
         renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
         renderer.displayBuffer();
@@ -3851,11 +3908,14 @@ void EpubReaderActivity::showTextRowPopup(const int row) {
           applyTextSettingLive();
           return;
         }
-        overlayPopup.show(typooptions::NAMES[idx], typooptions::choices(idx), typooptions::choice(idx),
-                          [this, idx](int picked) {
-                            typooptions::setChoice(idx, picked);
-                            applyTextSettingLive();
-                          });
+        {
+          RenderLock lock(*this);  // the list this opens from can still be drawing
+          overlayPopup.show(typooptions::NAMES[idx], typooptions::choices(idx), typooptions::choice(idx),
+                            [this, idx](int picked) {
+                              typooptions::setChoice(idx, picked);
+                              applyTextSettingLive();
+                            });
+        }
         overlayPopupReplaced = true;  // the list of seven is still on the screen under the new one
       });
       break;
@@ -4596,8 +4656,7 @@ void EpubReaderActivity::activateMoreRow(int row) {
   if (action == MA::TOGGLE_BOOKMARK) {
     // No child activity here to trigger the re-render the list menu relies on:
     // show the same confirmation popup the long-press path does.
-    addBookmark();
-    showBookmarkMessage = true;
+    showBookmarkMessage = addBookmark();
     bookmarkMessageTime = millis();
     requestUpdate();
     return;
@@ -4638,6 +4697,7 @@ void EpubReaderActivity::showReadingPresetsPopup() {
       // Which slot to save into. handleInput moved the running callback out of the popup, so showing the
       // next picker from here is safe; the panel loop paints it (the popup is active again).
       const int cur = READING_PRESET_STORE.currentSlot();
+      RenderLock lock(*this);  // the list this opens from can still be drawing
       overlayPopup.show(StrId::STR_SAVE_PRESET, readingPresetSlotLabels(cur), cur < 0 ? 0 : cur,
                         [this](int slot) { saveReadingPresetFromReader(slot); });
       return;
@@ -4727,8 +4787,7 @@ bool EpubReaderActivity::runReaderAction(const gestures::Action action) {
       return true;
     case gestures::Bookmark:
       if (!section) return true;  // the end-of-book page has nothing to mark
-      addBookmark();
-      showBookmarkMessage = true;
+      showBookmarkMessage = addBookmark();
       bookmarkMessageTime = millis();
       requestUpdate();
       return true;
@@ -5075,12 +5134,22 @@ void EpubReaderActivity::loadCachedBookmarks() {
     return;
   }
 
-  BookmarkFile::load(epub->getPath(), cachedBookmarks);
+  bookmarksLoaded = BookmarkFile::load(epub->getPath(), cachedBookmarks);
   updateBookmarkFlag();
 }
 
-void EpubReaderActivity::addBookmark() {
-  if (!section || !epub) return;
+bool EpubReaderActivity::addBookmark() {
+  if (!section || !epub) return false;
+  const auto fail = [this] {
+    clippingMessage = StrId::STR_REMOTE_ERR_FILE;
+    showClippingMessage = true;
+    clippingMessageTime = millis();
+    requestUpdate();
+    return false;
+  };
+  // Saving a list that was not read would erase the bookmarks on the card.
+  if (!bookmarksLoaded) loadCachedBookmarks();
+  if (!bookmarksLoaded) return fail();
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, section ? section->currentPage : -1);
   int currentPage;
   int pageCount;
@@ -5131,8 +5200,11 @@ void EpubReaderActivity::addBookmark() {
 
   if (!BookmarkFile::save(epub->getPath(), cachedBookmarks)) {
     LOG_ERR("ERS", "Failed to save bookmarks");
+    loadCachedBookmarks();  // back to what the card holds
+    return fail();
   }
   requestUpdate();
+  return true;
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {

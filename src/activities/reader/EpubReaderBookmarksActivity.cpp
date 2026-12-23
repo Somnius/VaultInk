@@ -185,14 +185,17 @@ void EpubReaderBookmarksActivity::showDeleteConfirmation() {
     return;
   }
   confirmingDelete = true;
-  const char* options[] = {tr(STR_CANCEL), tr(STR_DELETE)};
-  confirmPopup.show(tr(STR_CONFIRM_DELETE_BOOKMARK), options, 2, 0, [this](int idx) {
-    confirmingDelete = false;
-    if (idx == 1) {
-      deleteSelectedBookmark();
-    }
-    requestUpdate();
-  });
+  {
+    RenderLock lock(*this);  // the popup this may open from can still be drawing
+    const char* options[] = {tr(STR_CANCEL), tr(STR_DELETE)};
+    confirmPopup.show(tr(STR_CONFIRM_DELETE_BOOKMARK), options, 2, 0, [this](int idx) {
+      confirmingDelete = false;
+      if (idx == 1) {
+        deleteSelectedBookmark();
+      }
+      requestUpdate();
+    });
+  }
   requestUpdate();
 }
 

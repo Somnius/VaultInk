@@ -68,6 +68,7 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long lastRenderCompleteMs = 0;
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
+  bool bookmarksLoaded = false;  // false: the card has a bookmark file that could not be read
   bool recentsEntryRemoved = false;
   unsigned long bookmarkMessageTime = 0UL;
   bool pendingReadFolderMove = false;
@@ -243,6 +244,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void toggleChapterHidden(int tocIndex);  // hidden flows, from the Contents panel
   void beginRandomPeek();
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
+  // A menu action that needs the page while the page is being laid out again. The render task drops it when that fails.
+  std::atomic<bool> menuActionWaiting{false};
+  EpubReaderMenuActivity::MenuAction waitingMenuAction = EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK;
   int currentTocIndex() const;
   // Live section position, or the values cached before a child screen
   // released the section.
@@ -329,7 +333,8 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long confirmLongPressThreshold() const;
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();
-  void addBookmark();
+  // Marks or unmarks the page. False: nothing changed (a message says when the file was the reason).
+  bool addBookmark();
   void updateBookmarkFlag();
 
   void navigateToHref(const std::string& href, bool savePosition = false);

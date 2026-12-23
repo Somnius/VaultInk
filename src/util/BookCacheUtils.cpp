@@ -13,7 +13,7 @@
 #include "CrossPointState.h"
 #include "FavouritesStore.h"
 #include "RecentBooksStore.h"
-#include "util/BookmarkUtil.h"
+#include "util/BookmarkFile.h"
 
 namespace {
 std::string getBookCachePath(const std::string& path) {
@@ -116,13 +116,14 @@ void clearBookCache(const std::string& path) {
 bool removeBookFile(const std::string& path) {
   if (!Storage.remove(path.c_str())) return false;
   clearBookCache(path);
+  if (FsHelpers::hasReflowableBookExtension(path)) BookmarkFile::removeFor(path);
   return ClippingStore::deleteForFilePath(path, "epub");
 }
 
-// Renames or moves a file or folder on the card. A book's cache, bookmarks and clippings move with
-// it and roll back on failure. A folder moves as one rename with its books' clippings; then each
-// book's cache, bookmarks, recent and favourite entries follow (a failure there only costs that
-// book its saved place).
+// Renames or moves a file or folder on the card. A book's cache and clippings move with it and roll
+// back on failure; its bookmarks follow once it has moved. A folder moves as one rename with its
+// books' clippings; then each book's cache, bookmarks, recent and favourite entries follow (a failure
+// there only costs that book its saved place).
 bool moveBookWithState(const std::string& oldPath, const std::string& newPath) {
   if (Storage.exists(newPath.c_str())) {
     LOG_ERR("BookCache", "Move target already exists: %s", newPath.c_str());
@@ -135,21 +136,17 @@ bool moveBookWithState(const std::string& oldPath, const std::string& newPath) {
 
   const std::string oldCachePath = getBookCachePath(oldPath);
   const std::string newCachePath = getBookCachePath(newPath);
-  const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
-  const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
-  const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";
   bool cacheMoved = false;
-  bool bookmarksMoved = false;
   if (!moveStatePath(oldCachePath, newCachePath, cacheMoved)) return false;
-  if (!moveStatePath(oldBookmarkPath, newBookmarkPath, bookmarksMoved)) {
+  if (!ClippingStore::moveBook(oldPath, newPath)) {
+    LOG_ERR("BookCache", "Failed to move file: %s -> %s", oldPath.c_str(), newPath.c_str());
     rollBackStatePath(oldCachePath, newCachePath, cacheMoved);
     return false;
   }
-  if (!ClippingStore::moveBook(oldPath, newPath)) {
-    LOG_ERR("BookCache", "Failed to move file: %s -> %s", oldPath.c_str(), newPath.c_str());
-    rollBackStatePath(oldBookmarkPath, newBookmarkPath, bookmarksMoved);
-    rollBackStatePath(oldCachePath, newCachePath, cacheMoved);
-    return false;
+  // Last: it drops old bookmarks at the new path, which must stay when the move fails.
+  if (FsHelpers::hasReflowableBookExtension(oldPath)) {
+    bool bookmarksMoved = false;
+    BookmarkFile::moveFor(oldPath, newPath, bookmarksMoved);
   }
 
   RECENT_BOOKS.updatePath(oldPath, newPath, oldCachePath, newCachePath);
@@ -177,7 +174,7 @@ bool moveFolderWithState(const std::string& oldPath, const std::string& newPath)
     bool moved = false;
     moveStatePath(oldCachePath, newCachePath, moved);
     if (FsHelpers::hasReflowableBookExtension(oldBook)) {
-      moveStatePath(BookmarkUtil::getBookmarkPath(oldBook), BookmarkUtil::getBookmarkPath(newBook), moved);
+      BookmarkFile::moveFor(oldBook, newBook, moved, /*newFolder=*/true);
     }
     RECENT_BOOKS.updatePath(oldBook, newBook, oldCachePath, newCachePath);
     FAVOURITES.updatePath(oldBook, newBook);

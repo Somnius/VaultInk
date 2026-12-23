@@ -104,16 +104,21 @@ void EpubSearchActivity::askForQuery() {
 
 void EpubSearchActivity::startSearch(const std::string& text) {
   closeChapter();
-  query = text;
-  prepared = wordsearch::prepareQuery(query);
-  hits.clear();
-  pendingHits.clear();
+  prepared = wordsearch::prepareQuery(text);
+  {
+    RenderLock lock;  // the render task reads the list
+    query = text;
+    hits.clear();
+    pendingHits.clear();
+    progressText.clear();
+    searching = !prepared.empty();
+    rebuildRows();
+  }
   step = 0;
   chapterSkipped = false;
   chaptersSkipped = 0;
   nextSpine = spineAt(0);
   chaptersDone = 0;
-  searching = !prepared.empty();
   searchIndex.reset();
   filterBits.reset();
   queryGrams.clear();
@@ -127,17 +132,17 @@ void EpubSearchActivity::startSearch(const std::string& text) {
   }
   if (searching && session && !session->lastKey.empty() && session->lastKey == cacheKey()) {
     // The same words again: the finished list is still here.
+    RenderLock lock;
     std::transform(session->lastFound.begin(), session->lastFound.end(), std::back_inserter(hits),
                    [](const SearchSession::Found& f) { return Hit{f.spine, f.offset, f.label, f.detail}; });
     searching = false;
     nav.selected = hits.empty() ? 0 : 1;
     rebuildRows();
+    lock.unlock();
     requestUpdate();
     return;
   }
   lastRedrawMs = millis();
-  progressText.clear();
-  rebuildRows();
   requestUpdate();
 }
 
@@ -368,9 +373,14 @@ void EpubSearchActivity::openTypeSettings(const bool restart) {
   const uint8_t beforeScope = SETTINGS.searchScope;
   auto screen = makeUniqueNoThrow<SearchWordSettingsActivity>(renderer, mappedInput, true);
   if (!screen) return;
-  startActivityForResult(std::move(screen), [this, restart, beforeType, beforeScope](const ActivityResult&) {
+  if (!restart) {
+    // Over the keyboard, whose own result handler this screen is holding.
+    activityManager.pushActivity(std::move(screen));
+    return;
+  }
+  startActivityForResult(std::move(screen), [this, beforeType, beforeScope](const ActivityResult&) {
     // The range reaches this screen only when the reader opens it again; the type applies at once.
-    if (restart && !query.empty() && (SETTINGS.searchType != beforeType || SETTINGS.searchScope != beforeScope)) {
+    if (!query.empty() && (SETTINGS.searchType != beforeType || SETTINGS.searchScope != beforeScope)) {
       startSearch(query);
     }
     requestUpdate();

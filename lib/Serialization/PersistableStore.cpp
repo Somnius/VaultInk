@@ -7,10 +7,19 @@
 #include <cstring>
 #include <limits>
 
+namespace {
+constexpr size_t MAX_FILE_BYTES = 50000;  // Storage.readFile() stops here: a longer file could not be read back
+}
+
 bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& doc) {
   Storage.mkdir("/.crosspoint");
   String json;
   serializeJson(doc, json);
+  // Out of memory leaves values out of the document or cuts the text; the file on the card stays as it is then.
+  if (doc.overflowed() || json.length() != measureJson(doc) || json.length() > MAX_FILE_BYTES) {
+    LOG_ERR("PERSIST", "%s not written: %u bytes, incomplete or too long", path, static_cast<unsigned>(json.length()));
+    return false;
+  }
   if (!Storage.writeFile(path, json)) {
     LOG_ERR("PERSIST", "Failed to write %s", path);
     return false;

@@ -84,6 +84,9 @@ void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const 
 
   // If disabled, skip the rest of the polling logic and avoid unnecessary I2C traffic in non-reader activities
   if ((mode == CrossPointTiltPageTurn::TILT_OFF) || !inReader) {
+    // A tilt just before another screen opened must not turn the page when it closes.
+    _tiltForwardEvent = false;
+    _tiltBackEvent = false;
     return;
   }
 

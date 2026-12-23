@@ -4,6 +4,7 @@
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalMemory.h>
+#include <HalTiltSensor.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -471,6 +472,7 @@ void ClipSelectionActivity::loopButtons() {
 }
 
 void ClipSelectionActivity::loop() {
+  halTiltSensor.clearPendingEvents();  // counts as a reader for the tilt sensor, but turns no pages
   if (wordCount == 0 && !actionPopup.isActive()) {
     cancel();
     return;

@@ -642,7 +642,7 @@ bool ActivityManager::isForegroundHomeShown() const {
 }
 
 bool ActivityManager::remoteShortcut(const bool readerMenu) {
-  if (!isForegroundReader()) return false;
+  if (!isRemoteReaderContext() || !isForegroundReader()) return false;
   auto* reader = static_cast<ReaderActivity*>(currentActivity.get());
   if (!remoteTurnAccepted(reader->pageRendered.load(std::memory_order_acquire), RenderLock::peek(),
                           reader->inputOverPage())) {
@@ -664,7 +664,7 @@ bool ActivityManager::remoteAction(const uint8_t gestureAction) {
     default:
       break;
   }
-  if (!isForegroundReader()) return false;
+  if (!isRemoteReaderContext() || !isForegroundReader()) return false;
   auto* reader = static_cast<ReaderActivity*>(currentActivity.get());
   if (!remoteTurnAccepted(reader->pageRendered.load(std::memory_order_acquire), RenderLock::peek(),
                           reader->inputOverPage())) {

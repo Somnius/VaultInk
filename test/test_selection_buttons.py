@@ -114,6 +114,7 @@ popup_harness = r"""
 #include <functional>
 #include <vector>
 struct RenderLock { ~RenderLock() {} };
+struct TiltSensor { bool pending = false; void clearPendingEvents() { pending = false; } } halTiltSensor;
 struct Input { bool touch = false, back = false, confirm = false, outsideTap = false;
   bool hasTouch() const { return touch; }
 };
@@ -149,7 +150,9 @@ int main() {
     ClipSelectionActivity selection;
     selection.actionPopup.onSelectCallback = [&](int) { selection.cancel(); };
     selection.mappedInput.touch = touch;
+    halTiltSensor.pending = true;
     selection.loop();
+    assert(!halTiltSensor.pending);  // a tilt made here must not turn the page later
     assert(selection.actionPopup.isActive() && selection.cancellations == 0);
     selection.mappedInput.back = !touch;
     selection.mappedInput.outsideTap = touch;
