@@ -375,6 +375,8 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
 
   if (fileSize == 0) {
     LOG_ERR("IMG", "Image file is empty: %s", imagePath.c_str());
+    // An interrupted extraction leaves an empty file; drop it so the next visit extracts again.
+    if (!srcPath.empty() && extractFn) Storage.remove(imagePath.c_str());
     rememberImageFailure(imagePath);
     renderPlaceholder(renderer, x, y);
     return;

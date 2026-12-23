@@ -1352,9 +1352,11 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source) {
     int bytesRead = source.read(buffer, sizeof(buffer));
     if (bytesRead <= 0) break;
 
+    // A UTF-8 BOM is not part of the first selector.
+    const bool hasBom = totalRead == 0 && bytesRead >= 3 && memcmp(buffer, "\xEF\xBB\xBF", 3) == 0;
     totalRead += static_cast<size_t>(bytesRead);
 
-    for (int i = 0; i < bytesRead; ++i) {
+    for (int i = hasBom ? 3 : 0; i < bytesRead; ++i) {
       const char c = buffer[i];
 
       if (inComment) {

@@ -84,6 +84,15 @@ TEST_F(CssParserTest, ResolvesCaseInsensitiveCascadeAndRepeatedSelectors) {
   EXPECT_EQ(style.marginTop.unit, CssUnit::Em);
 }
 
+TEST_F(CssParserTest, ByteOrderMarkDoesNotHideTheFirstRule) {
+  for (const std::string charset : {"", "@charset \"utf-8\";\n"}) {
+    CssParser parser(cachePath());
+    ASSERT_EQ(loadCss(parser, "\xEF\xBB\xBF" + charset + "p { text-align: center; }"),
+              CssParser::ParseResult::Complete);
+    EXPECT_EQ(parser.resolveStyle("p", "").textAlign, CssTextAlign::Center);
+  }
+}
+
 TEST_F(CssParserTest, DeduplicatedStylesReachTheBoundedRuleCap) {
   CssParser parser(cachePath());
   std::string css;

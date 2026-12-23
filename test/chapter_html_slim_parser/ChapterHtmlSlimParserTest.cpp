@@ -177,6 +177,22 @@ TEST(ImageDimsProbe, PreservesJpegAndPngDimensions) {
   }
 }
 
+TEST(ImageDimsProbe, AllowsLargePhotosOnlyAsJpeg) {
+  // 8064x6048: above the PNG/GIF pixel limit, below the JPEG one.
+  const uint8_t jpeg[] = {0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x17, 0xA0, 0x1F, 0x80};
+  const uint8_t png[] = {0x89, 'P', 'N', 'G', 13, 10, 26,   10,   0, 0, 0,    13,
+                         'I',  'H', 'D', 'R', 0,  0,  0x1F, 0x80, 0, 0, 0x17, 0xA0};
+  ImageDimensions dims{};
+  ImageDimsProbe jpegProbe;
+  jpegProbe.write(jpeg, sizeof(jpeg));
+  ASSERT_TRUE(jpegProbe.getDimensions(dims));
+  EXPECT_EQ(dims.width, 8064);
+  EXPECT_EQ(dims.height, 6048);
+  ImageDimsProbe pngProbe;
+  pngProbe.write(png, sizeof(png));
+  EXPECT_FALSE(pngProbe.getDimensions(dims));
+}
+
 TEST_F(ChapterHtmlSlimParserTest, StreamsGifDimensionsWithoutExtractingPayload) {
   parser.epub = std::make_shared<Epub>();
   parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0};
@@ -459,6 +475,19 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
 }
 
+TEST_F(ChapterHtmlSlimParserTest, HiddenRubyTextKeepsLaterBases) {
+  EXPECT_EQ(parseToParagraphText("<p><ruby><rb>A</rb><rt hidden=\"hidden\">x</rt><rb>B</rb><rt hidden=\"hidden\">y</rt>"
+                                 "<rb>C</rb><rt hidden=\"hidden\">z</rt></ruby></p>"
+                                 "<p>plain <b>bold <i>italic</i></b></p>"),
+            "ABC\nplain bold italic");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, HiddenNestedRubyDoesNotHideLaterText) {
+  EXPECT_EQ(parseToParagraphText(
+                "<p><ruby>A<ruby hidden=\"hidden\">x</ruby></ruby></p><p>plain <b>bold <i>italic</i></b></p>"),
+            "A\nplain bold italic");
+}
+
 INSTANTIATE_TEST_SUITE_P(CssVerticalAlign, ChapterHtmlSlimParserTest,
                          ::testing::Values("vertical-align: super", "vertical-align: sub"));
 
@@ -658,6 +687,65 @@ class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
     return found;
   }
 };
+
+TEST_F(ChapterBlockDecorationTest, ThinImagesKeepAtLeastOnePixel) {
+  parser.epub = std::make_shared<Epub>();
+  parser.imageRendering = 0;
+  parser.imageBasePath = "unused-";
+  Epub::enableGifProbeForTest = true;
+  const XML_Char* attrs[] = {"src", "rule.gif", nullptr};
+  for (const bool tall : {false, true}) {
+    // 3000x1 and 1x3000: both are scaled down to fit the page.
+    parser.epub->imageBytes = tall ? std::vector<uint8_t>{'G', 'I', 'F', '8', '9', 'a', 1, 0, 0xB8, 0x0B}
+                                   : std::vector<uint8_t>{'G', 'I', 'F', '8', '9', 'a', 0xB8, 0x0B, 1, 0};
+    ChapterHtmlSlimParser::startElement(&parser, "img", attrs);
+    close("img");
+  }
+  const auto images = elementsWithTag(TAG_PageImage);
+  ASSERT_EQ(images.size(), 2u);
+  EXPECT_EQ(static_cast<const PageImage*>(images[0])->getImageBlock().getHeight(), 1);
+  EXPECT_EQ(static_cast<const PageImage*>(images[1])->getImageBlock().getWidth(), 1);
+}
+
+TEST_F(ChapterBlockDecorationTest, CachedImageNameDependsOnTheSource) {
+  parser.epub = std::make_shared<Epub>();
+  parser.imageRendering = 0;
+  parser.imageBasePath = "unused-";
+  Epub::enableGifProbeForTest = true;
+  parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 10, 0, 10, 0};
+  for (const char* src : {"a.gif", "b.gif"}) {
+    parser.imageCounter = 0;
+    const XML_Char* attrs[] = {"src", src, nullptr};
+    ChapterHtmlSlimParser::startElement(&parser, "img", attrs);
+    close("img");
+  }
+  const auto images = elementsWithTag(TAG_PageImage);
+  ASSERT_EQ(images.size(), 2u);
+  EXPECT_NE(static_cast<const PageImage*>(images[0])->getImageBlock().getImagePath(),
+            static_cast<const PageImage*>(images[1])->getImageBlock().getImagePath());
+}
+
+TEST_F(ChapterBlockDecorationTest, HiddenRubyTextDoesNotHideLaterBlocks) {
+  const size_t initialDepth = parser.blockStyleStack.size();
+  open("div", nullptr);
+  open("ruby", nullptr);
+  text("base");
+  open("rt", "display: none");
+  text("hidden");
+  close("rt");
+  close("ruby");
+  EXPECT_EQ(parser.skipUntilDepth, INT_MAX);
+  open("div", nullptr);
+  open("p", nullptr);
+  text("shown");
+  close("p");
+  close("div");
+  close("div");
+  EXPECT_EQ(parser.blockStyleStack.size(), initialDepth);
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_STREQ(static_cast<const PageLine*>(lines[1])->getBlock()->wordText(0), "shown");
+}
 
 TEST_F(ChapterBlockDecorationTest, RepeatedSectionBreaksEachAddOneLine) {
   for (int breaks = 1; breaks <= 3; ++breaks) {

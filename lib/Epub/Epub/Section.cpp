@@ -82,7 +82,8 @@ namespace {
 // 79: layout key in the header (total-fit line breaking); 77: Typography Engine word; 76: text features; 75: even
 // word gaps
 // 82: headings are not hyphenated (CrossPoint #4442); TrueType advances round once (CrossPoint #4431)
-constexpr uint8_t SECTION_FILE_VERSION = 82;
+// 83: text after a hidden <rt> is kept; thin images are at least 1 px
+constexpr uint8_t SECTION_FILE_VERSION = 83;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

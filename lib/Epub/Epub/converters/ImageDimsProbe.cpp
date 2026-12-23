@@ -16,6 +16,7 @@ bool ImageDimsProbe::feed(const uint8_t b) {
     case State::Sniff:
       if (b == 0xFF) {
         state = State::JpegSoi;
+        jpeg = true;
       } else if (b == PNG_SIG[0]) {
         state = State::PngHeader;
       } else if (b == 'G') {
@@ -154,5 +155,5 @@ size_t ImageDimsProbe::write(const uint8_t* data, const size_t len) {
 
 bool ImageDimsProbe::getDimensions(ImageDimensions& out) const {
   return state == State::Done &&
-         ImageToFramebufferDecoder::validateAndStoreDimensions(width, height, out, "image header");
+         ImageToFramebufferDecoder::validateAndStoreDimensions(width, height, out, jpeg ? "JPEG" : "image header");
 }

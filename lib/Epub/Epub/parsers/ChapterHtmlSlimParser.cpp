@@ -609,6 +609,7 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
     noteContent(top, top + lines * lineHeight);
   } else {
     LOG_ERR("EHP", "OOM: PageDropCap");
+    layoutOom = true;
   }
 
   // The spanned lines wrap beside the letter; a drop-cap paragraph has no first-line indent.
@@ -1264,6 +1265,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
       currentPage = makeUniqueNoThrow<Page>();
       if (!currentPage) {
         LOG_ERR("EHP", "OOM: page for table row");
+        layoutOom = true;
         clearLayoutLines();
         return;
       }
@@ -1581,6 +1583,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                                                            tableCellBlockStyle, self->paragraphIndentSpaces);
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: table cell");
+      self->layoutOom = true;
       self->skipUntilDepth = self->depth;
       self->depth += 1;
       return;
@@ -1650,7 +1653,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
             if (extPos != std::string::npos) {
               ext = resolvedPath.substr(extPos);
             }
-            std::string cachedImagePath = self->imageBasePath + std::to_string(self->imageCounter++) + ext;
+            // The source hash keeps a changed image order from picking up another picture's cached file.
+            std::string cachedImagePath = self->imageBasePath + std::to_string(self->imageCounter++) + "_" +
+                                          std::to_string(std::hash<std::string>{}(resolvedPath)) + ext;
 
             {
               // Probe the dimensions from the entry's first bytes (early-aborted
@@ -1799,6 +1804,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 
                   displayWidth = (int)(dims.width * scale);
                   displayHeight = (int)(dims.height * scale);
+                  if (displayWidth < 1) displayWidth = 1;
+                  if (displayHeight < 1) displayHeight = 1;
                   LOG_DBG("EHP", "Display size: %dx%d (scale %.2f)", displayWidth, displayHeight, scale);
                 }
 
@@ -2342,6 +2349,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
                                                            flowStyle, self->paragraphIndentSpaces);
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: text block for character data");
+      self->layoutOom = true;
       return;
     }
     self->wordsExtractedInBlock = 0;
@@ -2619,6 +2627,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       self->nextWordContinues = true;
     }
     self->depth -= 1;
+    if (self->skipUntilDepth == self->depth) self->skipUntilDepth = INT_MAX;
     return;
   }
   if (strcmp(name, "ruby") == 0 && self->inRuby) {
@@ -2630,6 +2639,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       self->nextWordContinues = true;
     }
     self->depth -= 1;
+    if (self->skipUntilDepth == self->depth) self->skipUntilDepth = INT_MAX;
     return;
   }
   // Check if any style state will change after we decrement depth
@@ -3183,6 +3193,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   auto pageLine = makeUniqueNoThrow<PageLine>(std::move(line), xOffset, currentPageNextY);
   if (!pageLine) {
     LOG_ERR("EHP", "OOM: PageLine");
+    layoutOom = true;
     return;
   }
   currentPage->elements.push_back(std::move(pageLine));
