@@ -71,9 +71,28 @@ else
   fi
 fi
 
-if [[ -n "$(git status --porcelain -- src lib platformio.ini partitions_vaultink.csv)" ]]; then
-  echo "Uncommitted firmware changes; commit them first so the installer matches a commit." >&2
-  exit 1
+if [[ -n "$(git status --porcelain -- src lib freeink-sdk scripts platformio.ini partitions.csv \
+  partitions_vaultink.csv CHANGELOG.md site)" ]]; then
+  if [[ "$DRY_RUN" == 1 ]]; then
+    echo "Dry run: uncommitted changes go into this build; a real run needs them committed." >&2
+  else
+    echo "Uncommitted changes that go into the release; commit them first so the installer matches a commit." >&2
+    exit 1
+  fi
+fi
+
+# A released version is never built again from another commit. GitHub is asked, not the local tags; no
+# tag yet is the normal case. For an annotated tag the last line is the commit.
+if [[ "$DRY_RUN" != 1 ]]; then
+  if ! TAG_LINES=$(git ls-remote "$REMOTE" "refs/tags/$VERSION_PRE" "refs/tags/$VERSION_PRE^{}"); then
+    echo "Could not ask $REMOTE whether $VERSION_PRE is released already." >&2
+    exit 1
+  fi
+  TAG_COMMIT=$(tail -n1 <<<"$TAG_LINES" | cut -f1)
+  if [[ -n "$TAG_COMMIT" && "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]]; then
+    echo "Tag $VERSION_PRE exists and is not HEAD; bump the version (page changes only: scripts/deploy_site_only.sh)." >&2
+    exit 1
+  fi
 fi
 
 # One build after the other, never two at once.

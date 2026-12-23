@@ -46,7 +46,8 @@ It's free and open source (my code is MIT; the firmware binaries are GPL-3.0-or-
 > the Library and the battery page among them). Some of it has only run in the simulator so far: MOBI and AZW
 > books, Dice, VaultEUC and the Bluetooth keyboard. Back up your SD card. Most screenshots below come
 > from the simulator; each section says which. From 0.75.0 I can also check things on my own X4 Pro over USB; each release
-> note says what was checked there. The X4 and X3 build is new in 0.79.0 and has not run on either reader yet.
+> note says what was checked there. The X4 and X3 build is new in 0.79.0; one
+> tester (kos25k) has run it on his X3 since 0.80.0, and nobody has reported a run on an X4 yet.
 
 ## At a glance
 
@@ -143,7 +144,7 @@ The C3 has less flash and no extra memory (PSRAM), so this build is smaller than
 | SSH terminal and SFTP | yes | no |
 | USB Drive | yes | no |
 | GitHub certificate check | on | off |
-| Tested on the device | yes | not yet |
+| Tested on the device | yes | X3: by one tester (from 0.80.0); X4: not yet |
 
 Everything else is the same code. What I can't promise yet is how the parts that lean on memory behave on the C3: LiveSync, big PDFs, big pictures. If you have an X3 or X4 and try it, please open an issue with what worked and what didn't; a boot log helps a lot.
 

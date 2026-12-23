@@ -156,7 +156,7 @@ and PBKDF2 timing, the hardware checklist. Reading statistics: ✅ 0.51.0 the fi
 * ✅ (0.79.1, computer tests and builds only, not tried on a device) Vault fixes: emoji left out of shown names (no diamond), Bases/Dataview blocks as one placeholder line, Home in a note opens the vault's home note (Homepage plugin, Home.md, index.md, else the vault folder), the VaultInk Continue Reading card resumes the last note, reopening a note keeps its page. Open: the huge justified gap seen in a note; a host test with the same shape shows total-fit keeps it small (28 px against 144 px line by line), so the cause on the reader is still unknown. Known limits: a Bases/Dataview block inside a quote or callout still shows as code, an unclosed one hides the rest of the note (as in Obsidian); the placeholder's language is cached with the note until it rebuilds; drop caps don't skip emoji format marks.
 * ✅ X3 and X4 (0.79.0): the ESP32-C3 build (`gh_release`, `vaultink-<ver>-x3-x4.bin`) fits after
   `-DOMIT_FONTS` (Noto Sans 14 pt only, 6.31 of 6.55 MB); `Wire1` only where the chip has two I2C
-  buses; the install page offers it (ESP32-C3 entry in manifest.json). Not run on an X3 or X4 yet.
+  buses; the install page offers it (ESP32-C3 entry in manifest.json). Run on an X3 by one tester (kos25k) since 0.80.0; no run on an X4 reported yet.
   Building it locally needs `scripts/build_c3.sh` (platform 55.03.311 wants tool-scons 4.8.1 but
   PlatformIO 6.2 runs 4.11.1, and with custom_sdkconfig the platform deletes it mid-build).
   Known limit: the host tests are built with all four sizes; the 14 pt-only path has no host test.

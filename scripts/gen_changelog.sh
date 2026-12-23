@@ -4,6 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=CHANGELOG.md
+# The list first: when GitHub can't be reached the script stops here and CHANGELOG.md stays as it is.
+tags=$(gh release list --limit 200 --json tagName --jq '.[].tagName' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1nr -k2,2nr -k3,3nr)
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
 {
   echo "# VaultInk changelog"
   echo
@@ -17,12 +21,13 @@ OUT=CHANGELOG.md
     echo
     grep -v -E '^(Install from|Made by Lefteris)' "$draft" | cat -s
   fi
-  for tag in $(gh release list --limit 200 --json tagName --jq '.[].tagName' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1nr -k2,2nr -k3,3nr); do
+  for tag in $tags; do
     date=$(gh release view "$tag" --json publishedAt --jq '.publishedAt[:10]')
     echo
     echo "## $tag ($date)"
     echo
     gh release view "$tag" --json body --jq .body | grep -v -E '^(Install from|Made by Lefteris)' | sed -e 's/\r$//' | cat -s
   done
-} > "$OUT"
+} > "$tmp"
+cat "$tmp" > "$OUT"
 echo "Wrote $OUT ($(grep -c '^## ' "$OUT") releases)"

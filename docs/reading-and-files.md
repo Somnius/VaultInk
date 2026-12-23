@@ -621,6 +621,8 @@ someone who takes the card out; the notes on the card aren't encrypted.
 If the reader goes to sleep while the lock screen is up, it asks again on the next wake, however
 short the sleep.
 
+The lock needs a touch screen. On the X3 and X4 the page has only **Owner's Name** and **Owner's Phone**.
+
 ## Library in quick settings (0.27.0)
 
 When quick settings is opened anywhere except over a book, the second row has a **Library** tile
@@ -837,7 +839,7 @@ A `.excalidraw` file (or the Obsidian Excalidraw plugin's `.excalidraw.md`) open
 
 ## Bluetooth keyboard typing (0.63.0)
 
-*Settings → Connectivity → Bluetooth Page Turner* has **Bluetooth keyboard typing** (off by default, and only while the page turner switch is on). With it on, a paired Bluetooth keyboard types into the on-screen keyboard's line (a note line in the editor, a search): letters, digits and punctuation of a US keyboard, Backspace, Delete, the arrows, Home, End, Enter (finishes the line) and Escape (cancels). With the Greek layout selected on the on-screen keyboard the same keys type Greek (the key at the US `;` position is the tonos dead key: it accents the next vowel). Keys with Ctrl, Alt or Gui held type nothing. While a text screen is open the keyboard does not turn pages. **Not tried with a real keyboard yet:** pairing, the passkey, reconnecting and how it behaves next to a page-turner remote are untested.
+*Settings → Connectivity → Bluetooth Page Turner* has **Bluetooth keyboard typing** (off by default, and only while the page turner switch is on). With it on, a paired Bluetooth keyboard types into the on-screen keyboard's line (a note line in the editor, a search): letters, digits and punctuation of a US keyboard, Backspace, Delete, the arrows, Home, End, Enter (finishes the line) and Escape (cancels). With the Greek layout selected on the on-screen keyboard the same keys type Greek (the key at the US `;` position is the tonos dead key: it accents the next vowel). Keys with Ctrl, Alt or Gui held type nothing. While a text screen is open the keyboard does not turn pages. On a text screen every paired device is tried in turn, and the radio stops after two minutes without a link; the next text screen tries again. **Not tried with a real keyboard yet:** pairing, the passkey, reconnecting and how it behaves next to a page-turner remote are untested.
 
 ## Library: sort by progress, tab order (0.60.0, 0.61.0)
 
