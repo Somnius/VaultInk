@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <mbedtls/platform_util.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "LiveSyncEngine.h"
@@ -176,6 +177,23 @@ std::string foldFolderName(std::string_view name) {
 bool sameFolder(std::string_view a, std::string_view b) {
   return a.size() == b.size() && foldFolderName(a) == foldFolderName(b);
 }
+
+std::string cardPath(std::string_view path) {
+  std::string out;
+  out.reserve(path.size());
+  for (size_t start = 0; start <= path.size();) {
+    const size_t end = std::min(path.find('/', start), path.size());
+    std::string_view part = path.substr(start, end - start);
+    while (!part.empty() && part.front() == ' ') part.remove_prefix(1);
+    while (!part.empty() && (part.back() == ' ' || part.back() == '.')) part.remove_suffix(1);
+    out.append(part);
+    if (end < path.size()) out += '/';
+    start = end + 1;
+  }
+  return out;
+}
+
+std::string cardKey(std::string_view path) { return foldFolderName(cardPath(path)); }
 
 bool migrateLegacy(const ProfileFs& fs) {
   bool done = true;
@@ -421,13 +439,21 @@ StateCheck prepareSyncState(const ProfileFs& fs, const std::string& stateBase, c
     if (!fs.exists(candidate)) aside = std::move(candidate);
   }
   if (aside.empty()) return StateCheck::Failed;
-  const auto setAside = [&fs, &aside](const std::string& from, const char* name) {
+  const auto setAside = [&fs, &aside](const std::string& from, const std::string& name) {
     if (!fs.exists(from)) return true;
     if (fs.rename(from, aside + "/" + name)) return true;
     return fs.remove(from) && !fs.exists(from);
   };
-  if (!setAside(stateBase + "/changed.txt", "changed.txt") || !setAside(live + "/revs.tsv", "revs.tsv") ||
-      !setAside(live + "/files.tsv", "files.tsv") || !setAside(live + "/checkpoint", "checkpoint")) {
+  // A list whose rewrite was cut off is only there as its temp file: it must not come back later as
+  // the new vault's.
+  for (const std::string name : {"changed.txt", "deleted.txt"}) {
+    const std::string list = stateBase + "/" + name;
+    if (!setAside(list, name) || !setAside(list + ".tmp", fs.exists(aside + "/" + name) ? name + ".tmp" : name)) {
+      return StateCheck::Failed;
+    }
+  }
+  if (!setAside(live + "/revs.tsv", "revs.tsv") || !setAside(live + "/files.tsv", "files.tsv") ||
+      !setAside(live + "/checkpoint", "checkpoint")) {
     return StateCheck::Failed;
   }
   // The trash holds whole notes: moved, never deleted (left where it is when the move fails).

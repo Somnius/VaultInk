@@ -120,15 +120,36 @@ std::string sha256Hex(std::string_view s) {
   return out;
 }
 
+// The Final_Sigma rule of JavaScript's toLowerCase, for the letters lowerLikeJs takes: a capital
+// sigma at the end of a word is U+03C2. Case-ignorable characters around it are looked past.
+bool finalSigma(const std::vector<uint16_t>& u, const size_t at) {
+  const auto ignorable = [](const uint16_t c) {
+    return c == '\'' || c == '.' || c == ':' || c == '^' || c == '`' || (c >= 0x200B && c <= 0x200F) || c == 0x2018 ||
+           c == 0x2019 || c == 0x2024 || c == 0x2027 || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F);
+  };
+  const auto cased = [](const uint16_t c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0xC0 && c <= 0x45F && c != 0xD7 && c != 0xF7);
+  };
+  size_t before = at;
+  while (before > 0 && ignorable(u[before - 1])) --before;
+  if (before == 0 || !cased(u[before - 1])) return false;
+  size_t after = at + 1;
+  while (after < u.size() && ignorable(u[after])) ++after;
+  return after == u.size() || !cased(u[after]);
+}
+
 // JavaScript toLowerCase for the scripts vault names use; false when a letter is outside them.
 bool lowerLikeJs(std::string_view in, std::string& out) {
   std::vector<uint16_t> u = toUtf16(in);
-  for (auto& c : u) {
+  for (size_t i = 0; i < u.size(); ++i) {
+    uint16_t& c = u[i];
     if (c >= 'A' && c <= 'Z') {
       c = static_cast<uint16_t>(c + 32);
     } else if (c < 0x80) {
     } else if ((c >= 0xC0 && c <= 0xDE && c != 0xD7)) {
       c = static_cast<uint16_t>(c + 32);  // Latin-1
+    } else if (c == 0x3A3) {
+      c = finalSigma(u, i) ? 0x3C2 : 0x3C3;  // the letters before it are lowercase by now: still cased
     } else if (c >= 0x391 && c <= 0x3AB && c != 0x3A2) {
       c = static_cast<uint16_t>(c + 32);  // Greek capitals, with dialytika
     } else if (c == 0x386) {

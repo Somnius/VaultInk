@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "LiveSyncIds.h"
+#include "LiveSyncProfiles.h"
 
 namespace livesync {
 namespace {
@@ -72,6 +73,21 @@ std::string noteIdFor(const PushIdentity& identity, std::string_view path) {
 
 std::string chunkIdFor(const PushIdentity& identity, std::string_view piece) {
   return identity.isV1() ? chunkIdV1(piece, identity.idKeyHex) : chunkId(piece, identity.hashedPass);
+}
+
+void findKnown(const std::map<std::string, std::string>& ids, PushItem& item) {
+  const auto exact = std::find_if(ids.begin(), ids.end(), [&](const auto& known) { return known.second == item.path; });
+  if (exact != ids.end()) {
+    item.knownId = exact->first;
+    return;
+  }
+  const std::string key = cardKey(item.path);
+  for (const auto& [id, path] : ids) {
+    if (cardKey(path) != key) continue;
+    item.knownId = id;
+    if (cardPath(path) == item.path) item.path = path;
+    return;
+  }
 }
 
 PushResult pushNote(const Transport& net, const Key master, const PushIdentity& identity, const RandomFill& random,

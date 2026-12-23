@@ -48,8 +48,11 @@ add_executable(LiveSyncEngineTest
   ${REPO_ROOT}/lib/LiveSync/LiveSyncCrypto.cpp
   ${REPO_ROOT}/lib/LiveSync/LiveSyncPull.cpp
   ${REPO_ROOT}/lib/LiveSync/LiveSyncEngine.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncIds.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncProfiles.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
-target_include_directories(LiveSyncEngineTest PRIVATE ${REPO_ROOT}/lib/LiveSync)
+target_include_directories(LiveSyncEngineTest PRIVATE ${REPO_ROOT}/lib/LiveSync ${REPO_ROOT}/lib/Utf8)
 target_compile_definitions(LiveSyncEngineTest PRIVATE LIVESYNC_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixture"
                            DEMO_VAULT_DIR="${REPO_ROOT}/demo-vault/VaultInk Demo")
 target_link_libraries(LiveSyncEngineTest PRIVATE livesync_mbedtls ArduinoJson GTest::gtest_main)
@@ -74,6 +77,8 @@ add_executable(LiveSyncPushTest
   ${REPO_ROOT}/lib/LiveSync/LiveSyncIds.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
   ${REPO_ROOT}/lib/LiveSync/LiveSyncPush.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncProfiles.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncEngine.cpp
 )
 target_include_directories(LiveSyncPushTest PRIVATE ${REPO_ROOT}/lib/LiveSync ${REPO_ROOT}/lib/Utf8)
 target_link_libraries(LiveSyncPushTest PRIVATE livesync_mbedtls ArduinoJson GTest::gtest_main)
@@ -103,14 +108,43 @@ add_executable(LiveSyncConnectionTest
   ${REPO_ROOT}/lib/LiveSync/LiveSyncCrypto.cpp
   ${REPO_ROOT}/lib/LiveSync/LiveSyncPull.cpp
   ${REPO_ROOT}/lib/LiveSync/LiveSyncEngine.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncIds.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncProfiles.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
 target_include_directories(LiveSyncConnectionTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/netstubs
   ${REPO_ROOT}/test/secure_http/stubs
   ${REPO_ROOT}/freeink-sdk/libs/network/SecureNet/include
   ${REPO_ROOT}/lib/LiveSync
+  ${REPO_ROOT}/lib/Utf8
 )
 target_compile_definitions(LiveSyncConnectionTest PRIVATE LIVESYNC_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixture"
                            DEMO_VAULT_DIR="${REPO_ROOT}/demo-vault/VaultInk Demo")
 target_link_libraries(LiveSyncConnectionTest PRIVATE livesync_mbedtls ArduinoJson GTest::gtest_main)
 gtest_discover_tests(LiveSyncConnectionTest)
+
+# Notes changed on the device (src/util/VaultEdit) over an in-memory card.
+add_executable(VaultEditTest
+  VaultEditTest.cpp
+  ${REPO_ROOT}/src/util/VaultEdit.cpp
+  ${REPO_ROOT}/lib/Vault/TaskToggle.cpp
+  ${REPO_ROOT}/lib/Vault/TextFold.cpp
+  ${REPO_ROOT}/lib/Vault/VaultIndex.cpp
+  ${REPO_ROOT}/lib/Vault/VaultLink.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncCrypto.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncPull.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncEngine.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncIds.cpp
+  ${REPO_ROOT}/lib/LiveSync/LiveSyncProfiles.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+)
+target_include_directories(VaultEditTest BEFORE PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/editstubs
+  ${REPO_ROOT}/lib/LiveSync
+  ${REPO_ROOT}/lib/Utf8
+  ${REPO_ROOT}/lib/Vault
+  ${REPO_ROOT}/src
+)
+target_link_libraries(VaultEditTest PRIVATE livesync_mbedtls ArduinoJson GTest::gtest_main)
+gtest_discover_tests(VaultEditTest)

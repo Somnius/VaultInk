@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "LiveSyncEngine.h"
+#include "LiveSyncProfiles.h"
 
 // A fake CouchDB serving the recorded LiveSync database (test/livesync/fixture), and an in-memory SD.
 namespace {
@@ -166,25 +167,41 @@ struct FakeCouch {
 
 struct MemSd {
   std::map<std::string, std::string> files;
-  std::string pendingPath, pending;
+  std::string pending;
+  bool ignoresCase = false;  // as a FAT or exFAT card: names that differ only in case are one file
+  std::string unreadable;    // reading this file fails
+  // The name the card has for `p` ("" when there is no such file).
+  std::string at(const std::string& p) const {
+    if (files.count(p)) return p;
+    if (ignoresCase) {
+      for (const auto& [name, text] : files) {
+        if (livesync::cardKey(name) == livesync::cardKey(p)) return name;
+      }
+    }
+    return "";
+  }
+  void put(const std::string& p, const std::string& text) {
+    files.erase(at(p));
+    files[p] = text;
+  }
   livesync::FileStore fs() {
     livesync::FileStore s;
-    s.exists = [this](const std::string& p) { return files.count(p) > 0; };
+    s.exists = [this](const std::string& p) { return !at(p).empty(); };
     s.readAll = [this](const std::string& p, std::string& out) {
-      if (!files.count(p)) return false;
+      if (!files.count(p) || p == unreadable) return false;
       out = files[p];
       return true;
     };
     s.writeAll = [this](const std::string& p, const std::string& t) { return files[p] = t, true; };
-    s.begin = [this](const std::string& p) { return pendingPath = p, pending.clear(), true; };
+    s.begin = [this](const std::string& p) { return pending.clear(), !p.empty(); };
     s.append = [this](const char* b, size_t n) { return pending.append(b, n), true; };
-    s.commit = [this](bool keep) {
-      if (keep) files[pendingPath] = pending;
-      return true;
-    };
+    s.commit = [this](const std::string& p) { return put(p, pending), true; };
+    s.drop = [this] { pending.clear(); };
+    s.same = [this](const std::string& p) { return files[at(p)] == pending; };
     s.move = [this](const std::string& from, const std::string& to) {
-      files[to] = files[from];
-      files.erase(from);
+      const std::string name = at(from), text = files[name];
+      files.erase(name);
+      put(to, text);
       return true;
     };
     return s;

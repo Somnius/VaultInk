@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "LiveSyncProfiles.h"
+
 // A chunk's `data` is one JSON string, and it can pass 65,535 characters. ArduinoJson keeps a
 // string's length in 2 bytes on 32-bit boards unless told otherwise, and then answers NoMemory to
 // the whole reply (platformio.ini sets 4).
@@ -40,10 +42,10 @@ bool skipId(const std::string& id) {
 // The id->path map: one "id\tpath" line per file written by an earlier sync.
 }  // namespace
 
-std::map<std::string, std::string> loadMap(const FileStore& fs, const std::string& file) {
-  std::map<std::string, std::string> map;
+bool loadMap(const FileStore& fs, const std::string& file, std::map<std::string, std::string>& map) {
+  map.clear();
   std::string text;
-  if (!fs.readAll(file, text)) return map;
+  if (!fs.readAll(file, text)) return !fs.exists(file);
   size_t pos = 0;
   while (pos < text.size()) {
     size_t end = text.find('\n', pos);
@@ -52,7 +54,7 @@ std::map<std::string, std::string> loadMap(const FileStore& fs, const std::strin
     if (tab != std::string::npos && tab < end) map[text.substr(pos, tab - pos)] = text.substr(tab + 1, end - tab - 1);
     pos = end + 1;
   }
-  return map;
+  return true;
 }
 
 bool saveMap(const FileStore& fs, const std::string& file, const std::map<std::string, std::string>& map) {
@@ -151,18 +153,30 @@ class Run {
       : net(net), fs(fs), master(master), o(o), stats(stats), error(error), progress(progress) {}
 
   bool run() {
+    if (!o.localChangesKnown) {
+      error = "Could not read the list of changed notes on the SD card.";
+      return false;
+    }
     if (!checkRemote()) return false;
     const std::string seqFile = o.stateDir + "/checkpoint";
     const std::string mapFile = o.stateDir + "/files.tsv";
     std::string since;
     if (!fs.readAll(seqFile, since) || since.empty()) since = "0";
-    map = loadMap(fs, mapFile);
     const std::string revFile = o.stateDir + "/revs.tsv";
-    revs = loadMap(fs, revFile);
+    if (!loadMap(fs, mapFile, map) || !loadMap(fs, revFile, revs)) {
+      error = "Could not read the sync state on the SD card.";
+      return false;
+    }
+    // A map that is gone (a power cut while it was replaced) comes back only with a whole pull.
+    if (!fs.exists(mapFile) || !fs.exists(revFile)) since = "0";
     stage("state loaded, " + std::to_string(map.size()) + " files known, " + std::to_string(revs.size()) +
           " revisions");
     // The files the last sync left out come first; the ones that fail again go back on the list.
-    const std::vector<std::string> again = skippedIds();
+    std::vector<std::string> again;
+    if (!skippedIds(again)) {
+      error = "Could not read the sync state on the SD card.";
+      return false;
+    }
     if (!again.empty()) {
       if (!applyInBatches(again)) return false;
       if (!saveSkips() || !saveMap(fs, mapFile, map) || !saveMap(fs, revFile, revs)) {
@@ -286,12 +300,12 @@ class Run {
   }
 
   // The ids in skipped.txt ("path<TAB>reason<TAB>id" lines). The list starts empty for this sync.
-  std::vector<std::string> skippedIds() {
+  // False when it is there but can't be read.
+  bool skippedIds(std::vector<std::string>& ids) {
     skipFile = o.stateDir + "/" + SKIPPED_FILE;
-    std::vector<std::string> ids;
     std::string text;
-    if (!fs.readAll(skipFile, text)) return ids;
-    hadSkipFile = true;
+    if (!fs.readAll(skipFile, text)) return !fs.exists(skipFile);
+    hadSkipFile = !text.empty();
     size_t pos = 0;
     while (pos < text.size()) {
       size_t end = text.find('\n', pos);
@@ -301,7 +315,7 @@ class Run {
       if (tab != std::string::npos && tab + 1 < line.size()) ids.push_back(line.substr(tab + 1));
       pos = end + 1;
     }
-    return ids;
+    return true;
   }
 
   bool saveSkips() {
@@ -503,6 +517,14 @@ class Run {
       ++stats.conflicts;
       return true;
     }
+    // The card holds one file for paths that differ only in case: when another document has that
+    // file now (a database with case-sensitive ids), it stays.
+    const std::string key = cardKey(it->second);
+    if (std::any_of(map.begin(), map.end(),
+                    [&](const auto& other) { return other.first != id && cardKey(other.second) == key; })) {
+      map.erase(it);
+      return true;
+    }
     if (fs.exists(from) && !fs.move(from, o.stateDir + "/trash/" + it->second)) {
       error = "Could not move " + it->second + " to the trash.";
       return false;
@@ -578,7 +600,7 @@ class Run {
 
   // Drops the half-written file and puts the file on the skip list.
   Wrote leaveOut(const FileEntry& entry, const std::string& reason) {
-    fs.commit(false);
+    fs.drop();
     skip(entry.id, entry.path, reason);
     return Wrote::Skipped;
   }
@@ -586,13 +608,13 @@ class Run {
   // After one chunk went to the sink. False with what writeFile returns when the file stops here.
   bool chunkWritten(const FileEntry& entry, const Result r, const bool cardFailed, Wrote& stop) {
     if (cardFailed) {
-      fs.commit(false);
+      fs.drop();
       error = "Could not write " + entry.path + " (is the SD card full?).";
       stop = Wrote::Abort;
       return false;
     }
     if (r == Result::Unsupported) {
-      fs.commit(false);
+      fs.drop();
       error = "This database uses compression. Turn it off in LiveSync and sync again.";
       stop = Wrote::Abort;
       return false;
@@ -607,9 +629,13 @@ class Run {
 
   Wrote writeFile(const FileEntry& entry) {
     if (progress) progress(stats.written + stats.trashed, entry.path);
-    const bool conflict = o.locallyChanged && o.locallyChanged(entry.path);
-    const std::string target = o.vaultDir + "/" + (conflict ? conflictPath(entry.path, o.conflictDate) : entry.path);
-    if (!fs.begin(target)) {
+    // The document may be known under another spelling of its path, with the edits listed there.
+    const auto old = map.find(entry.id);
+    const bool renamed = old != map.end() && old->second != entry.path;
+    const bool conflict =
+        o.locallyChanged && (o.locallyChanged(entry.path) || (renamed && o.locallyChanged(old->second)));
+    std::string path = conflict ? conflictPath(entry.path, o.conflictDate) : entry.path;
+    if (!fs.begin(o.vaultDir + "/" + path)) {
       error = "Could not write " + entry.path + " (is the SD card full?).";
       return Wrote::Abort;
     }
@@ -637,7 +663,7 @@ class Run {
       }
       const Fetch fetched = fetch("chunks", batch, &entry.path, docs, why, batch.size() == 1 ? &raw : nullptr);
       if (fetched == Fetch::Abort) {
-        fs.commit(false);
+        fs.drop();
         return Wrote::Abort;
       }
       if (fetched == Fetch::Unusable) {
@@ -677,19 +703,31 @@ class Run {
       }
       i = end;
     }
-    if (!fs.commit(true)) {
+    // An earlier conflict copy is never replaced: with the same text it is the copy, else the next
+    // free number is taken.
+    bool kept = false;
+    for (int n = 2; conflict && !kept && fs.exists(o.vaultDir + "/" + path); ++n) {
+      kept = fs.same(o.vaultDir + "/" + path);
+      if (!kept) path = conflictPath(entry.path, o.conflictDate, n);
+    }
+    // The same id under a new path (renamed in Obsidian): the old copy goes to the trash. Before
+    // the new one takes its name: with only the case changed, both are one file on the card.
+    if (renamed && !conflict && !trash(entry.id)) {
+      fs.drop();
+      return Wrote::Abort;
+    }
+    if (kept) {
+      fs.drop();
+    } else if (!fs.commit(o.vaultDir + "/" + path)) {
       error = "Could not save " + entry.path + " (is the SD card full?).";
       return Wrote::Abort;
     }
     if (conflict) {
       map[entry.id] = entry.path;
       ++stats.conflicts;
-      if (o.onConflictCopy) o.onConflictCopy(conflictPath(entry.path, o.conflictDate));
+      if (o.onConflictCopy) o.onConflictCopy(path);
       return Wrote::Yes;
     }
-    // The same id under a new path (renamed in Obsidian): the old copy goes to the trash.
-    const auto old = map.find(entry.id);
-    if (old != map.end() && old->second != entry.path && !trash(entry.id)) return Wrote::Abort;
     map[entry.id] = entry.path;
     ++stats.written;
     return Wrote::Yes;
@@ -714,11 +752,11 @@ class Run {
 
 }  // namespace
 
-std::string conflictPath(const std::string& path, const std::string& date) {
+std::string conflictPath(const std::string& path, const std::string& date, const int n) {
   const size_t slash = path.find_last_of('/');
   const size_t dot = path.find_last_of('.');
   const size_t at = dot != std::string::npos && (slash == std::string::npos || dot > slash + 1) ? dot : path.size();
-  return path.substr(0, at) + " (conflict " + date + ")" + path.substr(at);
+  return path.substr(0, at) + " (conflict " + date + (n > 1 ? " " + std::to_string(n) : "") + ")" + path.substr(at);
 }
 
 bool safeVaultPath(const std::string& path) {

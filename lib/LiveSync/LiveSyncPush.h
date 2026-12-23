@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -36,6 +37,12 @@ struct PushItem {
   std::string knownId;   // the doc id from the last pull ("" for a note made on the device)
   std::string knownRev;  // the _rev last pulled ("" when none)
 };
+
+// Fills knownId for item.path from the last pull's id -> path map: the exact path, else the one
+// that is the same file on the card. A folder name the card stored without its last dot or space
+// also gives the note its path on the server back; a difference in case does not, or a rename that
+// only changes the case would be undone.
+void findKnown(const std::map<std::string, std::string>& ids, PushItem& item);
 
 enum class PushResult : uint8_t {
   Pushed,    // the server has the device's version (newId / newRev filled)

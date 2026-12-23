@@ -21,7 +21,7 @@ using Profile = livesync::Profile;
 struct PushStats {
   int pushed = 0;
   int conflicts = 0;  // the server changed too: the pull keeps both versions
-  int skipped = 0;
+  int skipped = 0;    // left on the list: too big, a name with no id, or missing but not deleted here
 };
 
 // Sends every note in the vault's changed list (the ones edited on the device) before a pull.
@@ -84,8 +84,8 @@ livesync::FailureCause lastFailureCause();
 // profile's failure is never reported for the next.
 void clearLastFailure();
 
-// Starts the next pull from the beginning (drops the checkpoint and the id->path map). The notes
-// not sent yet and their revisions stay.
+// Starts the next pull from the beginning, for a vault folder that is gone: drops the checkpoint,
+// the id->path map, the revisions and the skip list. The lists of changes stay (setChangesAside).
 void resetSyncState(const Profile& profile);
 
 // The list of files the last sync left out (path, reason, id per line); they are tried again by

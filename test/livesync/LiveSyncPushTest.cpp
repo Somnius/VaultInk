@@ -221,3 +221,21 @@ TEST(LiveSyncPush, IdScheme1WritesPluginIdsAndReadsBack) {
     EXPECT_EQ(c.size(), 3u + 64u);
   }
 }
+
+TEST(LiveSyncPush, FindKnownComparesAsTheCardDoes) {
+  const std::map<std::string, std::string> ids{{"f:1", "Dr./x.md"}, {"f:2", "Notes/Οδός.md"}, {"f:3", "dr/y.md"}};
+  livesync::PushItem item;
+  item.path = "Dr/x.md";  // the card dropped the folder's last dot
+  livesync::findKnown(ids, item);
+  EXPECT_EQ(item.knownId, "f:1");
+  EXPECT_EQ(item.path, "Dr./x.md");
+  item = {};
+  item.path = "Notes/οδός.md";  // the case changed here: the new spelling is sent
+  livesync::findKnown(ids, item);
+  EXPECT_EQ(item.knownId, "f:2");
+  EXPECT_EQ(item.path, "Notes/οδός.md");
+  item = {};
+  item.path = "New.md";
+  livesync::findKnown(ids, item);
+  EXPECT_EQ(item.knownId, "");
+}

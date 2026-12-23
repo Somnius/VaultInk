@@ -89,6 +89,11 @@ std::string defaultVaultFolder(const std::string& database);
 std::string foldFolderName(std::string_view name);
 // Folder names that are one folder on the card (foldFolderName of both is equal).
 bool sameFolder(std::string_view a, std::string_view b);
+// A path as the card keeps it: SdFat drops spaces at the start of each name and dots and spaces at
+// its end ("Dr./x.md" is stored as "Dr/x.md").
+std::string cardPath(std::string_view path);
+// Equal for paths that are one file on the card: cardPath with its letters folded.
+std::string cardKey(std::string_view path);
 
 // Moves the files of firmware before profiles to profile 1. Nothing is deleted before its copy
 // exists; when profile 1 is already there the old files are left alone. Safe to call every time. False when a move

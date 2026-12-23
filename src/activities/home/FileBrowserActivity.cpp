@@ -39,6 +39,7 @@
 #include "util/HeaderButtonsLayout.h"
 #include "util/RowFit.h"
 #include "util/TaskWatchdog.h"
+#include "util/VaultEdit.h"
 #include "util/ZipExtract.h"
 
 namespace fui = freeink::ui;
@@ -313,22 +314,25 @@ void FileBrowserActivity::openSortOptions() {
   static constexpr StrId SORT_OPTIONS[filesort::COUNT] = {StrId::STR_SORT_NAME_AZ, StrId::STR_SORT_NAME_ZA,
                                                           StrId::STR_SORT_NEWEST,  StrId::STR_SORT_OLDEST,
                                                           StrId::STR_SORT_LARGEST, StrId::STR_SORT_SMALLEST};
-  optionPopup.show(StrId::STR_SORT_FILES, SORT_OPTIONS, filesort::COUNT, SETTINGS.fileSort % filesort::COUNT,
-                   [this](const int index) {
-                     if (index < 0 || index >= filesort::COUNT || index == SETTINGS.fileSort) {
+  {
+    RenderLock lock(*this);  // the render task may still be drawing the gear menu's strings
+    optionPopup.show(StrId::STR_SORT_FILES, SORT_OPTIONS, filesort::COUNT, SETTINGS.fileSort % filesort::COUNT,
+                     [this](const int index) {
+                       if (index < 0 || index >= filesort::COUNT || index == SETTINGS.fileSort) {
+                         requestUpdate();
+                         return;
+                       }
+                       SETTINGS.fileSort = static_cast<uint8_t>(index);
+                       SETTINGS.saveToFile();
+                       const std::string keep = nav.selected >= 0 && nav.selected < static_cast<int>(files.size())
+                                                    ? files[nav.selected]
+                                                    : std::string();
+                       loadFiles();
+                       nav.top = 0;
+                       nav.selected = keep.empty() ? 0 : static_cast<int>(findEntry(keep));
                        requestUpdate();
-                       return;
-                     }
-                     SETTINGS.fileSort = static_cast<uint8_t>(index);
-                     SETTINGS.saveToFile();
-                     const std::string keep = nav.selected >= 0 && nav.selected < static_cast<int>(files.size())
-                                                  ? files[nav.selected]
-                                                  : std::string();
-                     loadFiles();
-                     nav.top = 0;
-                     nav.selected = keep.empty() ? 0 : static_cast<int>(findEntry(keep));
-                     requestUpdate();
-                   });
+                     });
+  }
 }
 
 void FileBrowserActivity::openSearch() {
@@ -630,12 +634,15 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     showError(StrId::STR_RENAME_FAILED, newEntry);
     return;
   }
+  if (oldEntry == revealName) revealName = newEntry;  // stays listed when its type is not a known one
   reloadSelecting(oldEntry.back() == '/' ? newEntry + "/" : newEntry);
 }
 
 // Renames or moves a file or folder on the card, with the books' saved state (BookCacheUtils).
 bool FileBrowserActivity::moveFile(const std::string& oldPath, const std::string& newPath) {
-  return moveBookWithState(oldPath, newPath);
+  if (!moveBookWithState(oldPath, newPath)) return false;
+  vaultedit::noteTreeMoved(oldPath, newPath);
+  return true;
 }
 
 void FileBrowserActivity::reloadSelecting(const std::string& entry) {
@@ -855,6 +862,7 @@ std::string getFileExtension(const std::string& filename) {
     return "";
   }
   const auto pos = filename.rfind('.');
+  if (pos == std::string::npos) return "";
   return filename.substr(pos);
 }
 

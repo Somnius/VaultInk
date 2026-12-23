@@ -10,6 +10,7 @@
 
 #include "util/BookCacheUtils.h"
 #include "util/TaskWatchdog.h"
+#include "util/VaultEdit.h"
 
 namespace fileops {
 namespace {
@@ -71,8 +72,9 @@ bool copyTree(const std::string& from, const std::string& to) {
   return ok;
 }
 
+namespace {
 // One pass: each file's book state goes with it, then the emptied folders (post-order).
-bool removeTree(const std::string& path) {
+bool removeAll(const std::string& path) {
   auto file = Storage.open(path.c_str());
   if (!file) {
     LOG_ERR("FileOps", "Failed to open for removal: %s", path.c_str());
@@ -125,6 +127,12 @@ bool removeTree(const std::string& path) {
   }
   return true;
 }
+}  // namespace
+
+bool removeTree(const std::string& path) {
+  vaultedit::noteTreeRemoved(path);  // before: a note that stays after all is sent as changed
+  return removeAll(path);
+}
 
 Transfer transferInto(const std::string& srcPath, const std::string& destDir, const bool copy, bool& isDirectory) {
   const std::string name = srcPath.substr(srcPath.find_last_of('/') + 1);
@@ -136,9 +144,10 @@ Transfer transferInto(const std::string& srcPath, const std::string& destDir, co
   bool ok;
   if (copy) {
     ok = copyTree(srcPath, dest);
-    if (!ok) removeTree(dest);  // nothing half-copied stays behind
+    if (!ok) removeAll(dest);  // nothing half-copied stays behind
   } else {
     ok = moveBookWithState(srcPath, dest);
+    if (ok) vaultedit::noteTreeMoved(srcPath, dest);
   }
   auto probe = Storage.open(ok && !copy ? dest.c_str() : srcPath.c_str());
   isDirectory = probe && probe.isDirectory();

@@ -117,6 +117,141 @@ TEST(LiveSyncEngine, ConflictPath) {
   EXPECT_EQ(livesync::conflictPath("Note", "2026-10-27"), "Note (conflict 2026-10-27)");
   EXPECT_EQ(livesync::conflictPath("a.b/.hidden", "D"), "a.b/.hidden (conflict D)");
   EXPECT_EQ(livesync::conflictPath("a.b/c.tar.gz", "D"), "a.b/c.tar (conflict D).gz");
+  EXPECT_EQ(livesync::conflictPath("Note.md", "D", 2), "Note (conflict D 2).md");
+}
+
+namespace {
+// The id and path of the database's file number `n` in files.tsv.
+std::pair<std::string, std::string> known(Fixture& f, int n) {
+  std::istringstream map(f.sd.files["/.vaultink/x/livesync/files.tsv"]);
+  std::string line;
+  for (int i = 0; i <= n; ++i) std::getline(map, line);
+  const size_t tab = line.find('\t');
+  return {line.substr(0, tab), line.substr(tab + 1)};
+}
+// A file that has always been in the database under `path`, with one plain chunk.
+void setDoc(Fixture& f, const std::string& id, const std::string& path, const std::string& text) {
+  f.couch.addFile(f.master, path, text, 1000);
+  const std::string made = f.couch.order.back();
+  f.couch.order.pop_back();
+  JsonDocument doc;
+  deserializeJson(doc, f.couch.docs[made]);
+  doc["_id"] = id;
+  f.couch.docs.erase(made);
+  f.couch.docs[id] = "";
+  serializeJson(doc, f.couch.docs[id]);
+  const auto old = std::find(f.couch.order.begin(), f.couch.order.end(), id);
+  if (old != f.couch.order.end()) *old = "";
+  f.couch.order.push_back(id);
+}
+const std::string DEMO = "/Vaults/Demo/";
+}  // namespace
+
+TEST(LiveSyncEngine, CaseOnlyRenameKeepsTheNote) {
+  Fixture f;
+  f.sd.ignoresCase = true;
+  livesync::SyncStats stats;
+  std::string error;
+  setDoc(f, "f:street", "notes/οδός.md", "first");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  setDoc(f, "f:street", "Notes/Οδός.md", "second");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(f.sd.files[DEMO + "Notes/Οδός.md"], "second");
+  EXPECT_EQ(f.sd.files["/.vaultink/x/livesync/trash/notes/οδός.md"], "first");
+}
+
+TEST(LiveSyncEngine, CaseOnlyRenameWithTwoIdsKeepsTheNote) {
+  Fixture f;
+  f.sd.ignoresCase = true;
+  livesync::SyncStats stats;
+  std::string error;
+  f.options.changesPage = 1;  // the new document comes a page before the old one's delete
+  setDoc(f, "f:one", "note.md", "first");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  setDoc(f, "f:two", "Note.md", "second");
+  f.couch.touch("f:one", true);
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(f.sd.files[DEMO + "Note.md"], "second");
+  EXPECT_EQ(stats.trashed, 0);
+}
+
+TEST(LiveSyncEngine, EditsListedUnderTheOldSpellingAreKept) {
+  Fixture f;
+  f.sd.ignoresCase = true;
+  f.options.conflictDate = "D";
+  livesync::SyncStats stats;
+  std::string error;
+  setDoc(f, "f:street", "οδός.md", "first");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  f.sd.files[DEMO + "οδός.md"] = "edited here";
+  f.options.locallyChanged = [](const std::string& p) { return p == "οδός.md"; };
+  setDoc(f, "f:street", "Οδός.md", "second");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(f.sd.files[DEMO + "οδός.md"], "edited here");
+  EXPECT_EQ(f.sd.files[DEMO + "Οδός (conflict D).md"], "second");
+  EXPECT_EQ(stats.trashed, 0);
+}
+
+TEST(LiveSyncEngine, ASecondConflictTakesAnotherName) {
+  Fixture f;
+  f.options.conflictDate = "D";
+  std::vector<std::string> copies;
+  f.options.onConflictCopy = [&](const std::string& p) { copies.push_back(p); };
+  livesync::SyncStats stats;
+  std::string error;
+  setDoc(f, "f:n", "N.md", "first");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  f.options.locallyChanged = [](const std::string& p) { return p == "N.md"; };
+  setDoc(f, "f:n", "N.md", "second");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  f.sd.files[DEMO + "N (conflict D).md"] = "merged here";
+  setDoc(f, "f:n", "N.md", "third");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  // The same page again: the copy that holds this text is the copy.
+  f.couch.touch("f:n", false);
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(f.sd.files[DEMO + "N.md"], "first");
+  EXPECT_EQ(f.sd.files[DEMO + "N (conflict D).md"], "merged here");
+  EXPECT_EQ(f.sd.files[DEMO + "N (conflict D 2).md"], "third");
+  EXPECT_FALSE(f.sd.files.count(DEMO + "N (conflict D 3).md"));
+  EXPECT_EQ(copies, (std::vector<std::string>{"N (conflict D).md", "N (conflict D 2).md", "N (conflict D 2).md"}));
+}
+
+TEST(LiveSyncEngine, StateThatCannotBeReadStopsTheSync) {
+  for (const char* name : {"files.tsv", "revs.tsv", "skipped.txt"}) {
+    Fixture f;
+    livesync::SyncStats stats;
+    std::string error;
+    ASSERT_TRUE(f.sync(stats, error)) << error;
+    const std::string file = std::string("/.vaultink/x/livesync/") + name;
+    if (!f.sd.files.count(file)) f.sd.files[file] = "a.png\twhy\tf:a\n";
+    const auto before = f.sd.files;
+    f.sd.unreadable = file;
+    EXPECT_FALSE(f.sync(stats, error)) << name;
+    EXPECT_EQ(error, "Could not read the sync state on the SD card.");
+    EXPECT_TRUE(f.sd.files == before) << name;
+  }
+  Fixture f;
+  livesync::SyncStats stats;
+  std::string error;
+  f.options.localChangesKnown = false;
+  EXPECT_FALSE(f.sync(stats, error));
+  EXPECT_TRUE(f.sd.files.empty());
+}
+
+TEST(LiveSyncEngine, AMissingMapIsRebuiltFromTheStart) {
+  for (const char* name : {"files.tsv", "revs.tsv"}) {
+    Fixture f;
+    livesync::SyncStats stats;
+    std::string error;
+    ASSERT_TRUE(f.sync(stats, error)) << error;
+    const std::string file = std::string("/.vaultink/x/livesync/") + name;
+    const std::string whole = f.sd.files[file];
+    f.sd.files.erase(file);
+    ASSERT_TRUE(f.sync(stats, error)) << error;
+    EXPECT_EQ(stats.written, 13);
+    EXPECT_EQ(f.sd.files[file], whole);
+  }
 }
 
 static bool mentions(const std::string& body, const std::vector<std::string>& ids) {

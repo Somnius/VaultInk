@@ -519,14 +519,24 @@ void LiveSyncActivity::syncAll() {
 
 bool LiveSyncActivity::syncProfile(const int profileSlot, livesyncdev::Profile& profile) {
   const SmallBlocksInPsram smallBlocks(0);  // keep the internal heap for Wi-Fi and TLS while the sync runs
-  // The vault folder was deleted (or never written): the saved checkpoint would skip everything.
-  if (!Storage.exists(livesyncdev::options(profile).vaultDir.c_str())) livesyncdev::resetSyncState(profile);
   livesync::SyncStats stats;
   livesyncdev::PushStats sent;
   std::string error;
   livesyncdev::clearLastFailure();  // the profile before this one may have failed
+  bool ok = true;
+  // The vault folder was deleted (or never written): the saved checkpoint would skip everything,
+  // and the notes on the list of changes went with it, which is no wish to delete them.
+  const std::string vaultDir = livesyncdev::options(profile).vaultDir;
+  if (!Storage.exists(vaultDir.c_str())) {
+    ok = vaultedit::setChangesAside(vaultDir);
+    if (ok) {
+      livesyncdev::resetSyncState(profile);
+    } else {
+      error = "Could not move the list of changed notes aside on the SD card.";
+    }
+  }
   // Notes edited here go up first, then the server's changes come down.
-  bool ok = livesyncdev::pushChanges(profile, sent, error);
+  if (ok) ok = livesyncdev::pushChanges(profile, sent, error);
   const auto options = livesyncdev::options(profile);
   if (ok) {
     ok = livesync::syncOnce(livesyncdev::transport(profile), livesyncdev::storage(), profile.master, options, stats,
@@ -541,6 +551,8 @@ bool LiveSyncActivity::syncProfile(const int profileSlot, livesyncdev::Profile& 
     livesyncdev::PushStats again;
     ok = livesyncdev::pushChanges(profile, again, error);
     sent.pushed += again.pushed;
+    sent.conflicts = again.conflicts;
+    sent.skipped = again.skipped;
   }
   livesyncdev::endSession();
   char summary[200];
@@ -552,8 +564,10 @@ bool LiveSyncActivity::syncProfile(const int profileSlot, livesyncdev::Profile& 
       profile.lastResult += summary;
       if (profile.idsV1()) profile.lastResult += tr(STR_LIVESYNC_IDS_V1);
     }
-    if (!profile.canPush() && !vaultedit::changedList(options.vaultDir).empty()) {
-      profile.lastResult += tr(STR_LIVESYNC_CANT_SEND);
+    if (!profile.canPush() && options.locallyChanged) profile.lastResult += tr(STR_LIVESYNC_CANT_SEND);
+    if (sent.conflicts + sent.skipped > 0) {
+      snprintf(summary, sizeof(summary), ". %d changed notes were not sent", sent.conflicts + sent.skipped);
+      profile.lastResult += summary;
     }
     if (stats.conflicts > 0) {
       snprintf(summary, sizeof(summary), tr(STR_LIVESYNC_CONFLICTS), stats.conflicts);

@@ -385,9 +385,24 @@ device, then pulls. The result line says how many were sent ("Sent 2 notes from 
 - If the note also changed in Obsidian since the device last pulled, nothing is overwritten:
   the pull saves Obsidian's version next to yours as `Note (conflict 2026-10-28).md`, and then
   your version is sent as the note and the conflict copy is sent too. In Obsidian you end up
-  with both texts, and you keep the one you want.
-- A note deleted on the device is marked deleted on the server, like Obsidian does. A renamed
-  note is sent as the old one deleted and the new one created.
+  with both texts, and you keep the one you want. A second conflict on the same day (or with no
+  clock) gets its own copy, `Note (conflict 2026-10-28 2).md`: an earlier copy is never replaced.
+- A note deleted on the device (or on its web page or in the companion app) is marked deleted on
+  the server, like Obsidian does. A renamed note is sent as the old one deleted and the new one
+  created. These deletes are recorded in `deleted.txt` next to `changed.txt`, in the vault's
+  folder under `/.vaultink/`.
+- **Browse Files** deletes and moves (a note or a whole folder), and folders moved over WebDAV,
+  are sent only for notes that had changes not sent yet. For the other notes in there nothing is
+  recorded: the server keeps them where they were.
+- A changed note that is **missing** from the card without being deleted that way (removed on a
+  computer, a card error) is not deleted on the server. It stays on the list, the result line
+  counts it ("1 changed notes were not sent") and the log names it. Put the file back, or make a
+  note of that name on the device and delete it there, and the next sync sends that.
+- When the whole vault folder is gone, the vault is pulled again from the start. The lists of
+  changes not sent yet are renamed to `changed.txt.old` and `deleted.txt.old`; nothing is deleted
+  on the server.
+- If the list of changes or the sync state on the card can't be read, the sync stops with a
+  message and changes nothing.
 - A note leaves the device's list of changes only once the server has it. If Wi-Fi drops, the
   next sync sends it again.
 - Notes over 256 KB, and names with letters VaultInk can't lowercase the way Obsidian does

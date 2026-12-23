@@ -61,6 +61,23 @@ TEST(LiveSyncIds, MatchEveryIdInTheRecordedDatabase) {
   EXPECT_EQ(notes, 13);
 }
 
+// The id is made from path.toLowerCase(): the lower-case forms below are Node's.
+TEST(LiveSyncIds, FinalSigmaAsJavaScriptLowercasesIt) {
+  const std::pair<const char*, const char*> cases[] = {
+      {"ΟΔΟΣ ΕΡΜΟΥ.md", "οδος ερμου.md"},
+      {"ΣΤΟΧΟΣ 2026.md", "στοχος 2026.md"},
+      {"ΣΤΟΧΟΣ.md", "στοχοσ.md"},
+      {"ΟΔΟΣ_2.md", "οδος_2.md"},
+      {"ΟΔΟΣ/Α.md", "οδος/α.md"},
+      {"ΟΔΟΣ’Α.md", "οδοσ’α.md"},
+      {"Σ 1", "σ 1"},
+      {"ΟΔΟΣ", "οδος"},
+  };
+  // The lower-case sigmas are left as they are, so each pair has one id and the two forms differ.
+  for (const auto& [name, lower] : cases) EXPECT_EQ(livesync::noteId("d", name), livesync::noteId("d", lower)) << name;
+  EXPECT_NE(livesync::noteId("d", "οδος"), livesync::noteId("d", "οδοσ"));
+}
+
 // Vectors from the plugin's idDerivation.unit.spec.ts (key and expected ids).
 namespace {
 constexpr const char* V1_KEY = "f3205cc41d24116d8c2484993c9d9a2e667373af338ba02f2ee71199adb82f2e";

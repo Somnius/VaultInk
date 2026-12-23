@@ -21,6 +21,7 @@
 #include <ctime>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 #include "util/TaskWatchdog.h"
 #include "util/VaultEdit.h"
@@ -109,10 +110,15 @@ std::string b64(const uint8_t* data, size_t len) { return livesync::base64Encode
 // The file being streamed by Storage::begin/append/commit.
 struct Writer {
   HalFile file;
-  std::string path;
   std::string tmp;
 };
 Writer writer;
+
+void closeWriter() {
+  if (!writer.file) return;
+  writer.file.flush();
+  writer.file.close();
+}
 
 // One TLS session for the whole sync: repeated handshakes fragment the heap.
 std::unique_ptr<freeink::SecureHttpClient> session;
@@ -528,7 +534,13 @@ livesync::FileStore storage() {
   livesync::FileStore s;
   s.exists = [](const std::string& p) { return Storage.exists(p.c_str()); };
   s.readAll = [](const std::string& p, std::string& out) {
-    return Storage.exists(p.c_str()) && Storage.readFileToString("LSY", p, MAX_STATE_FILE, out);
+    if (!Storage.exists(p.c_str())) return false;
+    if (Storage.readFileToString("LSY", p, MAX_STATE_FILE, out)) return true;
+    // readFileToString refuses an empty file; an empty map is saved as one.
+    HalFile file;
+    if (!Storage.openFileForRead("LSY", p, file)) return false;
+    out.clear();
+    return !file.isDirectory() && file.fileSize() == 0;
   };
   s.writeAll = [](const std::string& p, const std::string& text) {
     Storage.ensureDirectoryExists(parentOf(p).c_str());
@@ -541,19 +553,33 @@ livesync::FileStore storage() {
       Storage.remove(writer.tmp.c_str());
     }
     Storage.ensureDirectoryExists(parentOf(p).c_str());
-    writer.path = p;
     writer.tmp = p + ".lstmp";
     return Storage.openFileForWrite("LSY", writer.tmp, writer.file);
   };
   s.append = [](const char* bytes, size_t len) { return writer.file.write(bytes, len) == len; };
-  s.commit = [](const bool keep) {
-    writer.file.flush();
-    writer.file.close();
-    if (!keep) {
-      Storage.remove(writer.tmp.c_str());
-      return true;
+  s.commit = [](const std::string& p) {
+    closeWriter();
+    return Storage.replaceFile(writer.tmp.c_str(), p.c_str());
+  };
+  s.drop = [] {
+    closeWriter();
+    Storage.remove(writer.tmp.c_str());
+  };
+  s.same = [](const std::string& p) {
+    closeWriter();
+    HalFile a, b;
+    if (!Storage.openFileForRead("LSY", writer.tmp, a) || !Storage.openFileForRead("LSY", p, b)) return false;
+    size_t left = a.fileSize();
+    if (b.fileSize() != left) return false;
+    char one[256], other[256];
+    while (left > 0) {
+      const size_t n = std::min(left, sizeof(one));
+      if (a.read(one, n) != static_cast<int>(n) || b.read(other, n) != static_cast<int>(n) || memcmp(one, other, n)) {
+        return false;
+      }
+      left -= n;
     }
-    return Storage.replaceFile(writer.tmp.c_str(), writer.path.c_str());
+    return true;
   };
   s.move = [](const std::string& from, const std::string& to) {
     Storage.ensureDirectoryExists(parentOf(to).c_str());
@@ -570,7 +596,9 @@ livesync::SyncOptions options(const Profile& p) {
   o.stateDir = index.substr(0, index.find_last_of('/')) + "/livesync";
   o.saltB64 = p.saltB64;
   // Notes changed on the device stay; remote changes to them land beside them as conflict copies.
-  o.locallyChanged = vaultedit::changedLookup(o.vaultDir);
+  std::vector<std::string> changed;
+  o.localChangesKnown = vaultedit::changedList(o.vaultDir, changed);
+  o.locallyChanged = vaultedit::changedLookup(changed);
   const time_t now = static_cast<time_t>(trustedtime::trustedNow());
   char date[16] = "undated";
   if (now > 0) {
@@ -593,12 +621,21 @@ livesync::SyncOptions options(const Profile& p) {
 bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
   if (!p.canPush()) return true;
   const auto o = options(p);
-  const auto changed = vaultedit::changedList(o.vaultDir);
+  std::vector<std::string> changed;
+  if (!vaultedit::changedList(o.vaultDir, changed)) {
+    error = "Could not read the list of changed notes on the SD card.";
+    return false;
+  }
   if (changed.empty()) return true;
+  const auto deleted = vaultedit::deletedList(o.vaultDir);
   const auto fs = storage();
   // What the last pull saw: id -> path and id -> _rev.
-  const auto ids = livesync::loadMap(fs, o.stateDir + "/files.tsv");
-  auto revs = livesync::loadMap(fs, o.stateDir + "/revs.tsv");
+  std::map<std::string, std::string> ids, revs;
+  if (!livesync::loadMap(fs, o.stateDir + "/files.tsv", ids) ||
+      !livesync::loadMap(fs, o.stateDir + "/revs.tsv", revs)) {
+    error = "Could not read the sync state on the SD card.";
+    return false;
+  }
   const auto net = transport(p);
   const livesync::PushIdentity identity{p.hashedPass, p.passDigest, p.idKey, p.nfcPaths};
   const livesync::RandomFill random = [](uint8_t* out, size_t len) { esp_fill_random(out, len); };
@@ -608,9 +645,7 @@ bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
     resetTaskWatchdogIfSubscribed();
     livesync::PushItem item;
     item.path = rel;
-    for (const auto& [id, path] : ids) {
-      if (path == rel) item.knownId = id;
-    }
+    livesync::findKnown(ids, item);
     // A note made here and sent before any pull brought it back has no map entry yet: its id
     // is the one the plugin would give it, and its revision is in revs.tsv already.
     if (item.knownId.empty()) item.knownId = livesync::noteIdFor(identity, rel);
@@ -619,7 +654,20 @@ bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
       if (it != revs.end()) item.knownRev = it->second;
     }
     const std::string full = o.vaultDir + "/" + rel;
-    item.deleted = !Storage.exists(full.c_str());
+    // Only a note deleted on purpose is deleted on the server. One that is missing for another
+    // reason (the card, a power cut, a computer) stays on the list and is reported.
+    const std::string key = livesync::cardKey(rel);
+    const bool markedDeleted = std::any_of(deleted.begin(), deleted.end(),
+                                           [&key](const std::string& path) { return livesync::cardKey(path) == key; });
+    if (!markedDeleted) vaultedit::recoverTmp(full);
+    if (!Storage.exists(full.c_str())) {
+      if (!markedDeleted) {
+        LOG_ERR("LSY", "%s is not on the card and was not deleted here: not sent", rel.c_str());
+        ++stats.skipped;
+        continue;
+      }
+      item.deleted = true;
+    }
     if (!item.deleted && !vaultedit::readNote(full, item.content)) {
       ++stats.skipped;  // too big for the device to send (over 256 KB): stays on the list
       continue;
@@ -630,10 +678,12 @@ bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
         ++stats.pushed;
         // The new revision is saved before the note leaves the list, so a power cut in between
         // can't leave an old revision for the next edit to build on.
-        if (!newRev.empty()) revs[newId] = newRev;
-        if (!livesync::saveMap(fs, o.stateDir + "/revs.tsv", revs)) {
-          error = "Could not save the sync state on the SD card.";
-          return false;
+        if (!newRev.empty()) {
+          revs[newId] = newRev;
+          if (!livesync::saveMap(fs, o.stateDir + "/revs.tsv", revs)) {
+            error = "Could not save the sync state on the SD card.";
+            return false;
+          }
         }
         vaultedit::unmarkChanged(o.vaultDir, rel);
         break;
@@ -649,11 +699,9 @@ bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
         }
         break;
       case livesync::PushResult::Failed:
-        livesync::saveMap(fs, o.stateDir + "/revs.tsv", revs);
         return false;
     }
   }
-  livesync::saveMap(fs, o.stateDir + "/revs.tsv", revs);
   return true;
 }
 
@@ -692,6 +740,8 @@ void resetSyncState(const Profile& profile) {
   const auto o = options(profile);
   Storage.remove((o.stateDir + "/checkpoint").c_str());
   Storage.remove((o.stateDir + "/files.tsv").c_str());
+  // Without it a note made here before the pull is done can't replace a server note not seen again yet.
+  Storage.remove((o.stateDir + "/revs.tsv").c_str());
   Storage.remove(skippedListPath(profile).c_str());  // everything is pulled again anyway
 }
 

@@ -60,10 +60,14 @@ struct FileStore {
   std::function<bool(const std::string& path, std::string& out)> readAll;
   // Replaces `path` with `text` (through a temp file).
   std::function<bool(const std::string& path, const std::string& text)> writeAll;
-  // Streams a new file: begin, append..., commit(true) renames it over `path`; commit(false) drops it.
+  // Streams a new file: begin (a temp file beside `path`), append..., then commit renames it over
+  // its final path, or drop removes it.
   std::function<bool(const std::string& path)> begin;
   std::function<bool(const char* bytes, size_t len)> append;
-  std::function<bool(bool keep)> commit;
+  std::function<bool(const std::string& path)> commit;
+  std::function<void()> drop;
+  // The streamed file, with everything appended, holds the same bytes as the file at `path`.
+  std::function<bool(const std::string& path)> same;
   // Moves a file (making folders); used for the trash.
   std::function<bool(const std::string& from, const std::string& to)> move;
 };
@@ -94,6 +98,8 @@ struct SyncOptions {
   // written beside it as "<name> (conflict <conflictDate>).<ext>", and a remote delete or rename
   // leaves it where it is: local edits are never overwritten.
   std::function<bool(const std::string& path)> locallyChanged;
+  // False when the list of those paths could not be read: the sync then stops before it writes.
+  bool localChangesKnown = true;
   std::string conflictDate;  // "2026-10-27"
   // Told each conflict copy written (a vault-relative path), so the device can push it too.
   std::function<void(const std::string& path)> onConflictCopy;
@@ -118,11 +124,13 @@ std::string describeResponse(const char* kind, int status, const ResponseInfo& i
 size_t chunksPerRequest(const FileEntry& file, const SyncOptions& options);
 
 // The sync state files in stateDir: files.tsv (id -> path) and revs.tsv (id -> last pulled _rev).
-std::map<std::string, std::string> loadMap(const FileStore& fs, const std::string& file);
+// loadMap: false when the file is there but can't be read; a missing or empty file is an empty map.
+bool loadMap(const FileStore& fs, const std::string& file, std::map<std::string, std::string>& map);
 bool saveMap(const FileStore& fs, const std::string& file, const std::map<std::string, std::string>& map);
 
-// "Folder/Note.md" -> "Folder/Note (conflict 2026-10-27).md".
-std::string conflictPath(const std::string& path, const std::string& date);
+// "Folder/Note.md" -> "Folder/Note (conflict 2026-10-27).md"; a later copy of the same day (n > 1)
+// is "Folder/Note (conflict 2026-10-27 2).md".
+std::string conflictPath(const std::string& path, const std::string& date, int n = 1);
 
 struct SyncStats {
   int written = 0;

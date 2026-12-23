@@ -368,6 +368,7 @@ namespace {
 const char* const BASE = "/.vaultink/12345";
 void fillState(FakeCard& card) {
   card.files[std::string(BASE) + "/changed.txt"] = "Notes/Edited here.md\n";
+  card.files[std::string(BASE) + "/deleted.txt"] = "Gone.md\n";
   card.files[std::string(BASE) + "/index.tsv"] = "search index\n";
   card.files[std::string(BASE) + "/livesync/checkpoint"] = "42-abc";
   card.files[std::string(BASE) + "/livesync/files.tsv"] = "id1\tNotes/Edited here.md\n";
@@ -422,6 +423,8 @@ TEST(LiveSyncProfiles, AnotherVaultNeverInheritsUnsentNotesOrRevisions) {
       // Moved, not deleted: the list of unsent notes and the trashed notes are still on the card.
       const std::string aside = std::string(BASE) + "/livesync-old-1";
       EXPECT_EQ(card.files[aside + "/changed.txt"], "Notes/Edited here.md\n");
+      EXPECT_EQ(card.files[aside + "/deleted.txt"], "Gone.md\n");
+      EXPECT_EQ(card.files.count(std::string(BASE) + "/deleted.txt"), 0u);
       EXPECT_EQ(card.files[aside + "/revs.tsv"], "id1\t3-aaa\n");
       EXPECT_EQ(card.files[aside + "/trash/Old/Deleted.md"], "a whole note");
       EXPECT_EQ(card.files[std::string(BASE) + "/index.tsv"], "search index\n");  // not LiveSync's
@@ -434,6 +437,28 @@ TEST(LiveSyncProfiles, AnotherVaultNeverInheritsUnsentNotesOrRevisions) {
       EXPECT_EQ(card.files.count(std::string(BASE) + "/changed.txt"), 0u);
     }
   }
+}
+
+TEST(LiveSyncProfiles, AListLeftAsItsTempFileIsSetAsideToo) {
+  FakeCard card;
+  const ProfileFs fs = card.fs();
+  fillState(card);
+  const std::string changed = std::string(BASE) + "/changed.txt", deleted = std::string(BASE) + "/deleted.txt";
+  card.files[changed + ".tmp"] = card.files[changed];
+  card.files.erase(changed);
+  card.files[deleted + ".tmp"] = "half";
+  ASSERT_EQ(prepareSyncState(fs, BASE, "b", "a"), StateCheck::SetAside);
+  const std::string aside = std::string(BASE) + "/livesync-old-1";
+  EXPECT_EQ(card.files[aside + "/changed.txt"], "Notes/Edited here.md\n");
+  EXPECT_EQ(card.files[aside + "/deleted.txt"], "Gone.md\n");
+  EXPECT_FALSE(fs.exists(changed + ".tmp") || fs.exists(deleted + ".tmp"));
+}
+
+TEST(LiveSyncProfiles, CardPaths) {
+  EXPECT_EQ(cardPath("Dr./ x .md"), "Dr/x .md");
+  EXPECT_EQ(cardPath("a.b/c.. /d.md"), "a.b/c/d.md");
+  EXPECT_EQ(cardPath("/Vaults/V/n.md"), "/Vaults/V/n.md");
+  EXPECT_EQ(cardKey("ΟΔΌΣ./A.md"), cardKey("οδός/a.md"));
 }
 
 TEST(LiveSyncProfiles, SyncStateOfAnUnknownVaultIsSetAside) {
