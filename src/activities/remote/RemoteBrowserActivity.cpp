@@ -1,6 +1,7 @@
 #include "RemoteBrowserActivity.h"
 
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -8,6 +9,7 @@
 #include <Memory.h>
 #include <SshKey.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 #include <vector>
@@ -25,6 +27,16 @@ namespace fui = freeink::ui;
 
 namespace {
 constexpr char DEFAULT_SAVE_FOLDER[] = "/books";
+// Left over when a listing grows: a block for the open connection, and room for the names. A small
+// list needs less, so it still opens while a TLS session holds most of the heap.
+constexpr size_t LIST_BLOCK_RESERVE = 8 * 1024;
+constexpr size_t LIST_FREE_RESERVE = remotefiles::MAX_NAME_BYTES_TOTAL;
+
+bool listMayGrow(const size_t bytes) {
+  const auto heap = HalMemory::getDefaultHeap();
+  return heap.largestBlockBytes >= bytes + std::min(bytes, LIST_BLOCK_RESERVE) &&
+         heap.freeBytes >= bytes + std::min(2 * bytes, LIST_FREE_RESERVE);
+}
 
 StrId errorText(const remotefs::Error error) {
   switch (error) {
@@ -85,6 +97,7 @@ RemoteBrowserActivity::RemoteBrowserActivity(GfxRenderer& renderer, MappedInputM
 
 void RemoteBrowserActivity::onEnter() {
   CatalogActivity::onEnter();
+  remotefiles::Listing::canAllocate = listMayGrow;
   saveFolder = Storage.exists(DEFAULT_SAVE_FOLDER) ? DEFAULT_SAVE_FOLDER : "/";
   state = State::CHECK_WIFI;
   statusMessage = tr(STR_CHECKING_WIFI);

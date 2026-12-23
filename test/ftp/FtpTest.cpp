@@ -622,9 +622,12 @@ TEST(FtpSession, StoreReplacesAFileTheServerWillNotRenameOver) {
   s.script.push_back({"STOR a.txt.part", "150 ok\r\n226 stored\r\n"});
   s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
   s.script.push_back({"RNTO a.txt", "550 file exists\r\n"});
-  s.script.push_back({"DELE a.txt", "250 deleted\r\n"});
+  s.script.push_back({"CWD a.txt", "550 not a folder\r\n"});
+  s.script.push_back({"RNFR a.txt", "350 ready\r\n"});
+  s.script.push_back({"RNTO a.txt.vaultink-old", "250 renamed\r\n"});
   s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
   s.script.push_back({"RNTO a.txt", "250 renamed\r\n"});
+  s.script.push_back({"DELE a.txt.vaultink-old", "250 deleted\r\n"});
   const std::string body = "hello";
   size_t pos = 0;
   ftp::Session ftp(s);
@@ -692,7 +695,7 @@ TEST(FtpSession, StoreErrorsLeaveNoPartFile) {
     EXPECT_EQ(s.ctrl.out.find("RNFR"), std::string::npos);
     s.expectDone();
   }
-  {  // the rename is refused twice: the .part is removed and the old file's fate is reported
+  {  // every rename is refused: the .part is removed and the old file is not touched
     FakeServer s;
     s.expectLogin();
     s.script.push_back({"CWD /", "250 ok\r\n"});
@@ -700,8 +703,103 @@ TEST(FtpSession, StoreErrorsLeaveNoPartFile) {
     s.script.push_back({"STOR a.txt.part", "150 ok\r\n226 stored\r\n"});
     s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
     s.script.push_back({"RNTO a.txt", "550 no\r\n"});
-    s.script.push_back({"DELE a.txt", "550 no permission\r\n"});
+    s.script.push_back({"CWD a.txt", "550 not a folder\r\n"});
+    s.script.push_back({"RNFR a.txt", "350 ready\r\n"});
+    s.script.push_back({"RNTO a.txt.vaultink-old", "553 not allowed\r\n"});
+    s.script.push_back({"DELE a.txt.vaultink-old", "550 no such file\r\n"});
     s.script.push_back({"DELE a.txt.part", "250 deleted\r\n"});
+    const std::string body = "hello";
+    size_t pos = 0;
+    ftp::Session ftp(s);
+    ASSERT_EQ(ftp.login("lef", "secret"), ftp::Error::Ok);
+    EXPECT_EQ(ftp.store("/", "a.txt", from(body, pos)), ftp::Error::Refused);
+    EXPECT_EQ(ftp.lastReply().code, 550);
+    s.expectDone();
+  }
+}
+
+TEST(FtpSession, StoreReplacesACopyLeftByABrokenUpload) {
+  FakeServer s;
+  s.expectLogin();
+  s.script.push_back({"CWD /", "250 ok\r\n"});
+  s.script.push_back({"EPSV", "229 ok (|||5001|)\r\n"});
+  s.script.push_back({"STOR a.txt.part", "150 ok\r\n226 stored\r\n"});
+  s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
+  s.script.push_back({"RNTO a.txt", "550 file exists\r\n"});
+  s.script.push_back({"CWD a.txt", "550 not a folder\r\n"});
+  s.script.push_back({"RNFR a.txt", "350 ready\r\n"});
+  s.script.push_back({"RNTO a.txt.vaultink-old", "550 file exists\r\n"});
+  s.script.push_back({"DELE a.txt.vaultink-old", "250 deleted\r\n"});
+  s.script.push_back({"RNFR a.txt", "350 ready\r\n"});
+  s.script.push_back({"RNTO a.txt.vaultink-old", "250 renamed\r\n"});
+  s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
+  s.script.push_back({"RNTO a.txt", "250 renamed\r\n"});
+  s.script.push_back({"DELE a.txt.vaultink-old", "550 busy\r\n"});  // the upload still counts
+  const std::string body = "hello";
+  size_t pos = 0;
+  ftp::Session ftp(s);
+  ASSERT_EQ(ftp.login("lef", "secret"), ftp::Error::Ok);
+  EXPECT_EQ(ftp.store("/", "a.txt", from(body, pos)), ftp::Error::Ok);
+  s.expectDone();
+}
+
+TEST(FtpSession, StoreLeavesAFolderOfTheSameNameAlone) {
+  FakeServer s;
+  s.expectLogin();
+  s.script.push_back({"CWD /b", "250 ok\r\n"});
+  s.script.push_back({"EPSV", "229 ok (|||5001|)\r\n"});
+  s.script.push_back({"STOR a.epub.part", "150 ok\r\n226 stored\r\n"});
+  s.script.push_back({"RNFR a.epub.part", "350 ready\r\n"});
+  s.script.push_back({"RNTO a.epub", "550 is a directory\r\n"});
+  s.script.push_back({"CWD a.epub", "250 ok\r\n"});
+  s.script.push_back({"CWD /b", "250 ok\r\n"});
+  s.script.push_back({"DELE a.epub.part", "250 deleted\r\n"});
+  const std::string body = "hello";
+  size_t pos = 0;
+  ftp::Session ftp(s);
+  ASSERT_EQ(ftp.login("lef", "secret"), ftp::Error::Ok);
+  EXPECT_EQ(ftp.store("/b", "a.epub", from(body, pos)), ftp::Error::Refused);
+  EXPECT_EQ(ftp.lastReply().code, 550);
+  s.expectDone();
+}
+
+TEST(FtpSession, StoreKeepsTheOldCopyWhenTheFileIsMissing) {
+  FakeServer s;
+  s.expectLogin();
+  s.script.push_back({"CWD /", "250 ok\r\n"});
+  s.script.push_back({"EPSV", "229 ok (|||5001|)\r\n"});
+  s.script.push_back({"STOR a.txt.part", "150 ok\r\n226 stored\r\n"});
+  s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
+  s.script.push_back({"RNTO a.txt", "550 no\r\n"});
+  s.script.push_back({"CWD a.txt", "550 not a folder\r\n"});
+  s.script.push_back({"RNFR a.txt", "550 no such file\r\n"});
+  s.script.push_back({"DELE a.txt.part", "250 deleted\r\n"});
+  const std::string body = "hello";
+  size_t pos = 0;
+  ftp::Session ftp(s);
+  ASSERT_EQ(ftp.login("lef", "secret"), ftp::Error::Ok);
+  EXPECT_EQ(ftp.store("/", "a.txt", from(body, pos)), ftp::Error::Refused);
+  s.expectDone();
+}
+
+TEST(FtpSession, StorePutsTheOldFileBackWhenTheNewOneIsRefused) {
+  for (const bool canGoBack : {true, false}) {
+    FakeServer s;
+    s.expectLogin();
+    s.script.push_back({"CWD /", "250 ok\r\n"});
+    s.script.push_back({"EPSV", "229 ok (|||5001|)\r\n"});
+    s.script.push_back({"STOR a.txt.part", "150 ok\r\n226 stored\r\n"});
+    s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
+    s.script.push_back({"RNTO a.txt", "550 no\r\n"});
+    s.script.push_back({"CWD a.txt", "550 not a folder\r\n"});
+    s.script.push_back({"RNFR a.txt", "350 ready\r\n"});
+    s.script.push_back({"RNTO a.txt.vaultink-old", "250 renamed\r\n"});
+    s.script.push_back({"RNFR a.txt.part", "350 ready\r\n"});
+    s.script.push_back({"RNTO a.txt", "553 no\r\n"});
+    s.script.push_back({"RNFR a.txt.vaultink-old", "350 ready\r\n"});
+    s.script.push_back({"RNTO a.txt", canGoBack ? "250 renamed\r\n" : "553 no\r\n"});
+    // When the old file cannot go back, both copies stay.
+    if (canGoBack) s.script.push_back({"DELE a.txt.part", "250 deleted\r\n"});
     const std::string body = "hello";
     size_t pos = 0;
     ftp::Session ftp(s);

@@ -29,11 +29,18 @@ struct Listing {
   std::vector<Entry> entries;
   size_t nameBytes = 0;
   size_t skipped = 0;      // names that are not safe to use
-  bool truncated = false;  // a cap was hit: there are more entries on the server
+  bool truncated = false;  // a cap was hit (or memory ran short): the server has more entries
 
-  // False when the entry was not kept (unsafe name, or a cap was hit).
+  // Asked before the list grows: whether a block of `bytes` can be allocated and leave room for the
+  // rest of the transfer. When not, the listing is cut. Unset: always.
+  static inline bool (*canAllocate)(size_t bytes) = nullptr;
+
+  // False when the entry was not kept (unsafe name, a cap was hit, or no memory for more).
   bool add(Entry entry);
   bool full() const { return truncated; }
+
+ private:
+  bool grow();
 };
 
 // A name a server gave us that may be used as one path segment on the SD card and in a request:

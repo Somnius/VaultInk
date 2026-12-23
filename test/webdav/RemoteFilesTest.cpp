@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 
 #include "RemoteFiles.h"
@@ -38,6 +39,39 @@ TEST(RemoteFiles, ListingStopsAtTheEntryCap) {
   EXPECT_FALSE(l.add(extra));
   EXPECT_TRUE(l.truncated);
   EXPECT_EQ(l.entries.size(), remotefiles::MAX_ENTRIES);
+}
+
+TEST(RemoteFiles, ListingIsCutWhenItCannotGrow) {
+  static size_t largestBlock;
+  static size_t largestAsked;
+  largestBlock = 300 * sizeof(Entry);
+  largestAsked = 0;
+  Listing::canAllocate = [](const size_t bytes) {
+    if (bytes > largestBlock) return false;
+    largestAsked = std::max(largestAsked, bytes);
+    return true;
+  };
+  Listing l;
+  size_t added = 0;
+  while (!l.truncated && added < remotefiles::MAX_ENTRIES) {
+    Entry e;
+    e.name = "f" + std::to_string(added);
+    if (l.add(e)) ++added;
+  }
+  largestBlock = 0;
+  Listing none;
+  Entry first;
+  first.name = "a";
+  EXPECT_FALSE(none.add(first));
+  Listing::canAllocate = nullptr;
+
+  EXPECT_TRUE(l.truncated);
+  // Doubling to 512 does not fit, and neither does one more step after 288.
+  EXPECT_EQ(added, 288u);
+  EXPECT_EQ(l.entries.size(), added);
+  EXPECT_EQ(l.entries.capacity() * sizeof(Entry), largestAsked);  // every block was asked for
+  EXPECT_TRUE(none.truncated);
+  EXPECT_TRUE(none.entries.empty());
 }
 
 TEST(RemoteFiles, ListingStopsAtTheNameByteCap) {

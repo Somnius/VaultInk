@@ -6,6 +6,8 @@
 namespace remotefiles {
 
 namespace {
+constexpr size_t GROW_STEP = 32;  // entries
+
 char lowerAscii(const char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
 
 bool lessNoCase(const std::string& a, const std::string& b) {
@@ -44,13 +46,27 @@ bool safeName(const std::string_view name) {
   return true;
 }
 
+// Room for more entries: twice as many, or a few more when that block is too large.
+bool Listing::grow() {
+  const size_t size = entries.size();
+  const size_t larger = std::min(std::max<size_t>(size * 2, GROW_STEP), MAX_ENTRIES);
+  const size_t smaller = std::min(size + GROW_STEP, larger);
+  for (const size_t capacity : {larger, smaller}) {
+    if (canAllocate && !canAllocate(capacity * sizeof(Entry))) continue;
+    entries.reserve(capacity);
+    return true;
+  }
+  return false;
+}
+
 bool Listing::add(Entry entry) {
   if (truncated) return false;
   if (!safeName(entry.name)) {
     ++skipped;
     return false;
   }
-  if (entries.size() >= MAX_ENTRIES || nameBytes + entry.name.size() > MAX_NAME_BYTES_TOTAL) {
+  if (entries.size() >= MAX_ENTRIES || nameBytes + entry.name.size() > MAX_NAME_BYTES_TOTAL ||
+      (entries.size() == entries.capacity() && !grow())) {
     truncated = true;
     return false;
   }

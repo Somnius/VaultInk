@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "OpdsScopedTransport.h"
 #include "OpdsServerStore.h"
 #include "activities/CatalogActivity.h"
 #include "network/OpdsHttpTransport.h"
@@ -80,10 +81,13 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
 
   // All OPDS network orchestration (feed fetch, 401 auth, token refresh,
   // indirect acquisition, OpenSearch, publication docs) lives in the SDK
-  // client; this activity only builds UI and drives file I/O. The transport
-  // must outlive the client, so it is declared first.
-  OpdsHttpTransport opdsTransport;
+  // client; this activity only builds UI and drives file I/O. The transports
+  // must outlive the client, so they are declared first.
+  OpdsHttpTransport httpTransport;
+  OpdsScopedTransport opdsTransport{httpTransport};
   freeink::opds::OpdsClient opdsClient{opdsTransport};
+  // The catalog's credentials for a direct download of `url`; empty when it is on another host.
+  freeink::opds::HttpAuth authFor(const std::string& url) const;
 
   // --- CatalogActivity / UiListActivity contract -----------------------------
   int listCount() const override { return state == State::BROWSING ? static_cast<int>(entries.size()) : 0; }

@@ -25,6 +25,21 @@ constexpr char DEVICE_ID[] = "crosspoint-reader";
 constexpr uint32_t MIN_FREE_FOR_TLS = 35000;
 constexpr uint32_t MIN_BLOCK_FOR_TLS = 20000;
 
+// A sync server's answers are a few hundred bytes; a longer one is some other page.
+constexpr size_t MAX_REPLY_BYTES = 8 * 1024;
+
+// Reads past a reply that only matters for its status, up to MAX_REPLY_BYTES.
+freeink::SecureHttpClient::DataCallback discardReply() {
+  return [seen = size_t{0}](const uint8_t*, const size_t len) mutable {
+    seen += len;
+    return seen <= MAX_REPLY_BYTES;
+  };
+}
+
+int sendJson(freeink::SecureHttpClient& http, const char* method, const std::string& body) {
+  return http.sendRequest(method, reinterpret_cast<const uint8_t*>(body.data()), body.size(), discardReply());
+}
+
 // Apply the shared KOSync auth headers after begin(). x-auth-* is the native
 // KOSync scheme; Basic auth is added for Calibre-Web-Automated compatibility.
 void applyAuthHeaders(freeink::SecureHttpClient& http) {
@@ -77,7 +92,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
   }
   applyCustomHeaders(http);
   applyAuthHeaders(http);
-  const int httpCode = http.GET();
+  const int httpCode = http.GET(discardReply());
   http.end();
   lastHttpCode = httpCode;
 
@@ -118,7 +133,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   applyCustomHeaders(http);
   http.addHeader("Accept", "application/vnd.koreader.v1+json");
   http.addHeader("Content-Type", "application/json");
-  const int httpCode = http.sendRequest("POST", body);
+  const int httpCode = sendJson(http, "POST", body);
   http.end();
   lastHttpCode = httpCode;
 
@@ -151,7 +166,16 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
   }
   applyCustomHeaders(http);
   applyAuthHeaders(http);
-  const int httpCode = http.GET();
+  std::string reply;
+  bool replyTooLong = false;
+  const int httpCode = http.GET([&](const uint8_t* data, const size_t len) {
+    if (reply.size() + len > MAX_REPLY_BYTES) {
+      replyTooLong = true;
+      return false;
+    }
+    reply.append(reinterpret_cast<const char*>(data), len);
+    return true;
+  });
   lastHttpCode = httpCode;
 
   LOG_DBG("KOSync", "Get progress response: %d", httpCode);
@@ -171,9 +195,13 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
   }
 
   if (httpCode >= 200 && httpCode < 300) {
-    JsonDocument doc;
-    const DeserializationError error = deserializeJson(doc, http.getString().c_str());
     http.end();
+    if (replyTooLong) {
+      LOG_ERR("KOSync", "Reply is over %u bytes", static_cast<unsigned>(MAX_REPLY_BYTES));
+      return SERVER_ERROR;
+    }
+    JsonDocument doc;
+    const DeserializationError error = deserializeJson(doc, reply.c_str());
 
     if (error) {
       LOG_ERR("KOSync", "JSON parse failed: %s", error.c_str());
@@ -286,7 +314,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
   applyCustomHeaders(http);
   applyAuthHeaders(http);
   http.addHeader("Content-Type", "application/json");
-  const int httpCode = http.sendRequest("PUT", body);
+  const int httpCode = sendJson(http, "PUT", body);
   http.end();
   lastHttpCode = httpCode;
 

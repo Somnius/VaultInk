@@ -55,10 +55,14 @@ Things to know:
   cancelled download never replaces a file you already have. A finished download **replaces** a file of
   the same name in that folder without asking.
 * An upload **replaces** a file of the same name on the server without asking. Over FTP it is sent as
-  `name.part` and renamed at the end, and the `.part` is deleted when the upload fails. Over WebDAV the
+  `name.part` and renamed at the end, and the `.part` is deleted when the upload fails. When the
+  server does not rename over an existing file, the old one is first renamed to `name.vaultink-old` and
+  deleted once the new one is in place; if the connection drops in between, the old file is still there
+  under that name. Over WebDAV the
   file's length is sent first, so a server has no whole file to keep from an upload that stopped.
 * A list shows at most 500 entries (and at most 16 KB of names). When a folder has more, a line above
-  the list says that it is cut. There is no paging and no search.
+  the list says that it is cut. It can be cut earlier when the reader is
+  low on memory. There is no paging and no search.
 * Names the card cannot take are left out of the list: names with `/ \ : * ? " < > |` or control
   characters, names ending in a dot or a space, and names over 255 bytes.
 * A broken download starts again from the beginning; there is no resume.

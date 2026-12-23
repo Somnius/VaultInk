@@ -58,13 +58,14 @@ std::string uiAcceptLanguage() {
 }
 
 // Tells a dead server from a catalog that wants a password; both are a bare
-// "failed" to the fetch itself. Read right after a failed fetch.
-StrId feedFailureMessage() {
+// "failed" to the fetch itself. Read right after a failed fetch. `ownHost`: the
+// catalog's credentials went with the request.
+StrId feedFailureMessage(const bool ownHost) {
   switch (classifyFeedFailure(HttpDownloader::lastStatus(), HttpDownloader::lastAnswerRedirected())) {
     case OpdsFeedError::Unreachable:
       return StrId::STR_FEED_UNREACHABLE;
     case OpdsFeedError::Unauthorized:
-      return StrId::STR_FEED_UNAUTHORIZED;
+      return ownHost ? StrId::STR_FEED_UNAUTHORIZED : StrId::STR_FETCH_FEED_FAILED;
     case OpdsFeedError::Redirected:
       return StrId::STR_FEED_REDIRECTED;
     case OpdsFeedError::ServerError:
@@ -87,6 +88,7 @@ void OpdsBookBrowserActivity::onEnter() {
   // Configure the OPDS client for this server, restore any persisted token, and
   // reset the per-session auth latches. Accept-Language localizes the catalog
   // (both request header and language-map title resolution).
+  opdsTransport.setServer(server.url);
   opdsClient.setServer(server.url, server.username, server.password, server.activeCustomHeaders());
   {
     const OpdsTokens t = OPDS_TOKENS.get(tokenKey());
@@ -313,6 +315,10 @@ void OpdsBookBrowserActivity::downloadFinished(bool) {
   startBrowse();
 }
 
+freeink::opds::HttpAuth OpdsBookBrowserActivity::authFor(const std::string& url) const {
+  return opdsMaySendAuth(server.url, url) ? opdsClient.downloadAuth() : freeink::opds::HttpAuth{};
+}
+
 void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   if (server.url.empty()) {
     fail(StrId::STR_NO_SERVER_URL);
@@ -337,7 +343,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
         fail(StrId::STR_PARSE_FEED_FAILED);
         break;
       default:
-        fail(feedFailureMessage());
+        fail(feedFailureMessage(opdsMaySendAuth(server.url, url)));
         break;
     }
     return;
@@ -560,7 +566,7 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     releaseEntries();
   }
 
-  const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth();
+  const freeink::opds::HttpAuth dlAuth = authFor(downloadUrl);
   std::vector<HttpDownloader::Header> headers = dlAuth.headers;
   if (!dlAuth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + dlAuth.bearer});
   // downloadFile() (CatalogActivity) releases font caches, checks the TLS heap
@@ -589,7 +595,7 @@ void OpdsBookBrowserActivity::downloadLcpBook(const OpdsEntry& book) {
   {
     int status = 0;
     HttpDownloader::FetchOptions options;
-    const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+    const freeink::opds::HttpAuth auth = authFor(licenseUrl);
     options.username = auth.username;
     options.password = auth.password;
     options.bearer = auth.bearer;
@@ -924,7 +930,7 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
     LOG_INF("OPDS", "Skipping cover: low heap");
     return;
   }
-  const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+  const freeink::opds::HttpAuth auth = authFor(url);
   std::vector<HttpDownloader::Header> headers = auth.headers;
   if (!auth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + auth.bearer});
   const auto result = HttpDownloader::downloadToFile(url, tmp, nullptr, nullptr, auth.username, auth.password, headers);

@@ -612,26 +612,50 @@ Error Session::store(const std::string_view dir, const std::string_view name, co
     return e;
   }
 
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    e = exchange("RNFR", part);
+  bool sourceFound = false;
+  const auto rename = [&](const std::string_view from, const std::string_view to) {
+    Error r = exchange("RNFR", from);
+    if (r != Error::Ok) return r;
+    sourceFound = reply_.intermediate();
+    if (!sourceFound) return Error::Refused;
+    r = exchange("RNTO", to);
+    if (r != Error::Ok) return r;
+    return reply_.positive() ? Error::Ok : Error::Refused;
+  };
+  e = rename(part, name);
+  if (e != Error::Refused) return e;
+  // Some servers do not rename over a file that is there. The old file is moved aside, and is
+  // deleted only once the new one is in its place.
+  const Reply refused = reply_;
+  const std::string aside = std::string(name) + ".vaultink-old";
+  // A folder of that name is left alone: only a folder can be entered.
+  e = exchange("CWD", name);
+  if (e != Error::Ok) return e;
+  if (reply_.positive()) {
+    e = changeDir(dir);
+    if (e == Error::Ok) e = exchange("DELE", part);
+    if (e != Error::Ok && e != Error::Refused) return e;
+    reply_ = refused;
+    return Error::Refused;
+  }
+  e = rename(name, aside);
+  if (e == Error::Refused && sourceFound) {
+    // The name may be taken by a copy left when the connection broke during an earlier upload.
+    e = exchange("DELE", aside);
     if (e != Error::Ok) return e;
-    if (!reply_.intermediate()) break;
-    e = exchange("RNTO", name);
-    if (e != Error::Ok) return e;
-    if (reply_.positive()) return Error::Ok;
-    if (attempt == 0) {
-      // Some servers do not rename over a file that is there: the new copy is whole and on the
-      // server, so the old one can go.
-      const Reply refused = reply_;
-      e = exchange("DELE", name);
-      if (e != Error::Ok) return e;
-      if (!reply_.positive()) {
-        reply_ = refused;
-        break;
-      }
+    e = reply_.positive() ? rename(name, aside) : Error::Refused;
+  }
+  if (e == Error::Ok) {
+    e = rename(part, name);
+    if (e == Error::Ok) return exchange("DELE", aside);  // a refusal does not matter: the upload is done
+    if (e != Error::Refused) return e;
+    e = rename(aside, name);
+    if (e == Error::Refused) {  // the old file cannot go back: keep both copies
+      reply_ = refused;
+      return e;
     }
   }
-  const Reply refused = reply_;
+  if (e != Error::Ok && e != Error::Refused) return e;
   if (exchange("DELE", part) != Error::Ok) return Error::Network;
   reply_ = refused;
   return Error::Refused;
