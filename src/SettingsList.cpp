@@ -264,6 +264,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_TILT_DIRECTION, &CrossPointSettings::tiltDirection,
                          {StrId::STR_TILT_BOTH, StrId::STR_TILT_NEXT_ONLY, StrId::STR_TILT_PREV_ONLY}, "tiltDirection",
                          StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Enum(StrId::STR_TILT_GESTURE, &CrossPointSettings::tiltGesture,
+                         {StrId::STR_TILT_GESTURE_TILT, StrId::STR_TILT_GESTURE_TWIST, StrId::STR_TILT_GESTURE_BOTH},
+                         "tiltGesture", StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
                            "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
   if (!BoardConfig::hasTouch())
@@ -565,6 +568,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_BOOK, StrId::STR_CHAPTER, StrId::STR_HIDE}, "statusBarTitle",
                          StrId::STR_CUSTOMISE_STATUS_BAR));
   emit(SettingInfo::Toggle(StrId::STR_BATTERY, &CrossPointSettings::statusBarBattery, "statusBarBattery",
+                           StrId::STR_CUSTOMISE_STATUS_BAR));
+  // Always persisted; getSettingsList() hides it on boards that can't measure it.
+  emit(SettingInfo::Toggle(StrId::STR_STATUS_BAR_CURRENT, &CrossPointSettings::statusBarCurrent, "statusBarCurrent",
                            StrId::STR_CUSTOMISE_STATUS_BAR));
   emit(SettingInfo::Enum(StrId::STR_XTC_STATUS_BAR, &CrossPointSettings::xtcStatusBarMode,
                          {StrId::STR_HIDE, StrId::STR_BOTTOM, StrId::STR_TOP}, "xtcStatusBarMode",

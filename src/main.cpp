@@ -1133,8 +1133,10 @@ void loop() {
   // After the exclusive-storage return: it saves settings to the SD card.
   handleSlideSwitch();
   handleAutoSchedule();
+#ifndef SIMULATOR  // its stand-in sensor takes other arguments and never tilts
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isForegroundReader(),
-                       SETTINGS.tiltSensitivity);
+                       SETTINGS.tiltSensitivity, SETTINGS.tiltGesture);
+#endif
 
   // Under the render lock, so a step never overlaps the themes' gauge reads.
   static bool gaugeCapacityPending = true;

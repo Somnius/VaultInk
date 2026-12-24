@@ -270,6 +270,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t statusBarProgressBarThickness = PROGRESS_BAR_NORMAL;
   uint8_t statusBarTitle = CHAPTER_TITLE;
   uint8_t statusBarBattery = 1;
+  uint8_t statusBarCurrent = 0;  // battery current in mA, boards whose gauge measures it (kos25k #49)
   uint8_t xtcStatusBarMode = XTC_STATUS_BAR_HIDE;
   // Clock display in status bar (any board whose RTC probe succeeds)
   uint8_t statusBarClock = STATUS_BAR_CLOCK_HIDE;
@@ -436,6 +437,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // which way turns pages (0 both, 1 next page only, 2 previous page only). kos25k #46.
   uint8_t tiltSensitivity = 1;
   uint8_t tiltDirection = 0;
+  uint8_t tiltGesture = 0;  // tiltgesture::Motion: 0 tilt, 1 twist like a steering wheel, 2 both (kos25k #46)
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
   uint8_t tapZones = 0;  // 0 = the whole page turns pages; 1 = only the four corners do
@@ -581,6 +583,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     bool showBookProgressPercent = false;
     uint8_t titleMode = HIDE_TITLE;  // STATUS_BAR_TITLE
     bool showBattery = false;
+    bool showCurrent = false;  // already false on boards that can't measure it
     bool showBookPage = false;
     bool showBatteryPercent = false;
     uint8_t clockMode = STATUS_BAR_CLOCK_HIDE;  // STATUS_BAR_CLOCK_MODE
@@ -595,8 +598,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // Visibility of the text lane. Clock hardware presence is the caller's
     // concern: pass halClock.isAvailable(), or true for layout reservation.
     bool textLaneVisible(bool clockAvailable) const {
-      return showChapterPageCount || showBookProgressPercent || showsTitle() || showBattery || showBookPage ||
-             (showsClock() && clockAvailable);
+      return showChapterPageCount || showBookProgressPercent || showsTitle() || showBattery || showCurrent ||
+             showBookPage || (showsClock() && clockAvailable);
     }
   };
   StatusBarSpec statusBarSpec() const;

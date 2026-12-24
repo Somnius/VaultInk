@@ -20,6 +20,7 @@
 #include "ReaderFontSizes.h"
 #include "activities/settings/SettingsActivity.h"
 #include "components/UITheme.h"
+#include "util/BatteryCurrent.h"
 #include "util/DictionaryRegistry.h"
 
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
@@ -348,8 +349,13 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
     v.erase(std::remove_if(v.begin(), v.end(),
                            [](const SettingInfo& s) {
                              return s.nameId == StrId::STR_TILT_PAGE_TURN || s.nameId == StrId::STR_TILT_SENSITIVITY ||
-                                    s.nameId == StrId::STR_TILT_DIRECTION;
+                                    s.nameId == StrId::STR_TILT_DIRECTION || s.nameId == StrId::STR_TILT_GESTURE;
                            }),
+            v.end());
+  }
+  if (!batterycurrent::available()) {
+    v.erase(std::remove_if(v.begin(), v.end(),
+                           [](const SettingInfo& s) { return s.nameId == StrId::STR_STATUS_BAR_CURRENT; }),
             v.end());
   }
   // Hidden on touch boards: the Home button actions (X4 Pro) or the short

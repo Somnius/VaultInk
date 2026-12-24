@@ -29,6 +29,7 @@
 #include "components/icons/headerIcons.h"
 #include "components/icons/statusIcons.h"
 #include "fontIds.h"
+#include "util/BatteryCurrent.h"
 #include "util/BookPageNumber.h"
 #include "util/HeaderButtonsLayout.h"
 
@@ -991,6 +992,16 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     }
 
     leftClusterWidth += batteryWidth;
+  }
+
+  // Battery current next to it, "-9mA" (kos25k #49)
+  int milliamps = 0;
+  if (sb.showCurrent && batterycurrent::cached(milliamps)) {
+    char currentStr[16];
+    snprintf(currentStr, sizeof(currentStr), "%dmA", milliamps);
+    const int currentGap = leftClusterWidth > 0 ? 10 : 0;
+    renderer.drawText(SMALL_FONT_ID, leftClusterX + leftClusterWidth + currentGap, textY, currentStr);
+    leftClusterWidth += currentGap + renderer.getTextWidth(SMALL_FONT_ID, currentStr);
   }
 
   // Draw Clock (any board whose RTC probe succeeded)

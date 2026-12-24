@@ -24,6 +24,8 @@ class HalTiltSensor {
   bool _tiltBackEvent = false;     // Consumed by wasTiltedBack()
   bool _hadActivity = false;       // Non-consuming flag for sleep timer
   bool _inTilt = false;            // Currently tilted past threshold
+  bool _lastForward = false;       // Direction of the last trigger
+  bool _lastTwist = false;         // The last trigger was a twist, not a tilt
   bool _isAwake = false;           // Tracks power state
   unsigned long _initMs = 0;       // Timestamp of sensor init
   unsigned long _lastTiltMs = 0;   // Debounce / cooldown
@@ -54,8 +56,9 @@ class HalTiltSensor {
   // True if an IMU is present on this device
   bool isAvailable() const { return _available; }
 
-  // Poll the accelerometer and update tilt gesture state.
-  void update(const uint8_t mode, const uint8_t orientation, const bool inReader, const uint8_t sensitivity = 1);
+  // Poll the gyroscope and update tilt gesture state. motion is a tiltgesture::Motion.
+  void update(const uint8_t mode, const uint8_t orientation, const bool inReader, const uint8_t sensitivity = 1,
+              const uint8_t motion = 0);
 
   // Returns true once per tilt-forward gesture (next page direction).
   // Consumed on read — subsequent calls return false until next gesture.

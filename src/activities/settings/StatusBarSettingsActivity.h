@@ -10,8 +10,8 @@ class StatusBarSettingsActivity final : public UiListActivity {
   explicit StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   // Must equal ITEM_COUNT in the .cpp (static_assert'd there) — the max
-  // possible row count (RTC-equipped devices show all of them).
-  static constexpr int MAX_STATUS_BAR_ITEMS = 11;
+  // possible row count (a board with an RTC and a current gauge shows all of them).
+  static constexpr int MAX_STATUS_BAR_ITEMS = 12;
 
   void onEnter() override;
   void render(RenderLock&&) override;
@@ -19,15 +19,16 @@ class StatusBarSettingsActivity final : public UiListActivity {
  private:
   OptionPopup optionPopup;
 
-  // Decided in onEnter() based on halClock.isAvailable() so clock entries are hidden on X4.
+  // Decided in onEnter(): the items this board can show, by row.
   int visibleItemCount = 0;
+  uint8_t items_[MAX_STATUS_BAR_ITEMS] = {};
 
   int listCount() const override { return visibleItemCount; }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;
 
-  std::string rowValueText(int index);
+  std::string rowValueText(int item);
 
   void handleSelection();
 

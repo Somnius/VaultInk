@@ -2,6 +2,8 @@
 
 #include <Logging.h>
 
+#include "TiltGesture.h"
+
 HalTiltSensor halTiltSensor;  // Singleton instance
 
 bool HalTiltSensor::readGyro(float& gx, float& gy, float& gz) const {
@@ -47,6 +49,7 @@ bool HalTiltSensor::wake() {
   _lastPollMs = millis();
   _lastTiltMs = millis();
   _wakeMs = millis();
+  _lastTwist = false;  // nothing to return from
   _isAwake = true;
   return true;
 }
@@ -68,7 +71,7 @@ bool HalTiltSensor::deepSleep() {
 }
 
 void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const bool inReader,
-                           const uint8_t sensitivity) {
+                           const uint8_t sensitivity, const uint8_t motion) {
   if (!_available) {
     return;
   }
@@ -106,26 +109,9 @@ void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const 
     return;
   }
 
-  // Map the gyro axis to left/right tilt based on reader orientation.
-  // On the X3 PCB: X axis = left/right in portrait, Y axis = left/right in landscape.
-  float tiltAxis;
-  switch (orientation) {
-    case CrossPointOrientation::PORTRAIT:
-      tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? -gx : gx;
-      break;
-    case CrossPointOrientation::INVERTED:
-      tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? gx : -gx;
-      break;
-    case CrossPointOrientation::LANDSCAPE_CW:
-      tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? gy : -gy;
-      break;
-    case CrossPointOrientation::LANDSCAPE_CCW:
-      tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? -gy : gy;
-      break;
-    default:
-      tiltAxis = gx;
-      break;
-  }
+  const auto turn = tiltgesture::turnRate(gx, gy, gz, orientation, motion);
+  float tiltAxis = turn.rate;
+  if (mode == CrossPointTiltPageTurn::TILT_INVERTED) tiltAxis = -tiltAxis;
 
   const float threshold = RATE_THRESHOLD_DPS[sensitivity < 4 ? sensitivity : 1];
   if (_inTilt) {
@@ -135,20 +121,17 @@ void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const 
     }
   } else {
     // Check for new tilt gesture (with cooldown)
-    if ((now - _lastTiltMs) >= COOLDOWN_MS) {
-      if (tiltAxis > threshold) {
-        _tiltForwardEvent = true;
-        _hadActivity = true;
-        _inTilt = true;
-        _lastTiltMs = now;
-        LOG_INF("GYR", "Forward Trigger=(%.1f) dps", tiltAxis);
-      } else if (tiltAxis < -threshold) {
-        _tiltBackEvent = true;
-        _hadActivity = true;
-        _inTilt = true;
-        _lastTiltMs = now;
-        LOG_INF("GYR", "Backward Trigger=(%.1f) dps", tiltAxis);
-      }
+    const unsigned long sinceLast = now - _lastTiltMs;
+    if (sinceLast >= COOLDOWN_MS && fabsf(tiltAxis) > threshold) {
+      const bool forward = tiltAxis > 0;
+      _inTilt = true;  // also for a return, so it has to end before the next trigger
+      if (tiltgesture::isTwistReturn(turn.twist, forward, _lastTwist, _lastForward, sinceLast)) return;
+      (forward ? _tiltForwardEvent : _tiltBackEvent) = true;
+      _hadActivity = true;
+      _lastForward = forward;
+      _lastTwist = turn.twist;
+      _lastTiltMs = now;
+      LOG_INF("GYR", "%s Trigger=(%.1f) dps", forward ? "Forward" : "Backward", tiltAxis);
     }
   }
 }

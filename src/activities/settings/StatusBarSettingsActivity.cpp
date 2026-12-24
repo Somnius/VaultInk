@@ -11,13 +11,14 @@
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BatteryCurrent.h"
 
 namespace fui = freeink::ui;
 
 namespace {
-// Menu items in their natural order. The clock position entry is appended only
-// when the RTC probe found hardware; time, zone, and format live in Settings >
-// System > Clock.
+// Menu items in their natural order. onEnter() leaves out the battery current on
+// boards that can't measure it and the clock position when the RTC probe found no
+// hardware; time, zone, and format live in Settings > System > Clock.
 enum MenuItem {
   ITEM_HIDE_STATUS_BAR = 0,
   ITEM_BOOK_PAGE_NUMBER,
@@ -28,17 +29,16 @@ enum MenuItem {
   ITEM_PROGRESS_BAR_THICKNESS,
   ITEM_TITLE,
   ITEM_BATTERY,
+  ITEM_CURRENT,  // boards whose gauge measures current
   ITEM_XTC_STATUS_BAR,
   ITEM_CLOCK,  // RTC boards only
   ITEM_COUNT
 };
 
-constexpr int BASE_MENU_ITEMS = ITEM_CLOCK;  // Items shown on every device
-constexpr int FULL_MENU_ITEMS = ITEM_COUNT;  // Items shown when RTC is available
-static_assert(FULL_MENU_ITEMS == StatusBarSettingsActivity::MAX_STATUS_BAR_ITEMS,
+static_assert(ITEM_COUNT == StatusBarSettingsActivity::MAX_STATUS_BAR_ITEMS,
               "keep StatusBarSettingsActivity::MAX_STATUS_BAR_ITEMS in sync with ITEM_COUNT");
 
-const StrId menuNames[FULL_MENU_ITEMS] = {
+const StrId menuNames[ITEM_COUNT] = {
     StrId::STR_HIDE_STATUS_BAR,
     StrId::STR_BOOK_PAGE_NUMBER,
     StrId::STR_PAGE_WHEN_HIDDEN,
@@ -48,6 +48,7 @@ const StrId menuNames[FULL_MENU_ITEMS] = {
     StrId::STR_PROGRESS_BAR_THICKNESS,
     StrId::STR_TITLE,
     StrId::STR_BATTERY,
+    StrId::STR_STATUS_BAR_CURRENT,
     StrId::STR_XTC_STATUS_BAR,
     StrId::STR_CLOCK,
 };
@@ -77,7 +78,12 @@ StatusBarSettingsActivity::StatusBarSettingsActivity(GfxRenderer& renderer, Mapp
 void StatusBarSettingsActivity::onEnter() {
   UiListActivity::onEnter();
 
-  visibleItemCount = halClock.isAvailable() ? FULL_MENU_ITEMS : BASE_MENU_ITEMS;
+  visibleItemCount = 0;
+  for (int item = 0; item < ITEM_COUNT; item++) {
+    if (item == ITEM_CURRENT && !batterycurrent::available()) continue;
+    if (item == ITEM_CLOCK && !halClock.isAvailable()) continue;
+    items_[visibleItemCount++] = static_cast<uint8_t>(item);
+  }
 
   // Clamp statusBarProgressBar and statusBarTitle in case of corrupt/migrated data
   if (SETTINGS.statusBarProgressBar >= PROGRESS_BAR_ITEMS) {
@@ -103,7 +109,7 @@ void StatusBarSettingsActivity::onEnter() {
   // Labels never change (unlike the values, which track live SETTINGS
   // state), so they're set once here rather than every buildScreen() call.
   for (int i = 0; i < visibleItemCount; i++) {
-    rowItems_[i].label = I18N.get(menuNames[i]);
+    rowItems_[i].label = I18N.get(menuNames[items_[i]]);
     rowItems_[i].actionValue = static_cast<int16_t>(i);
   }
 }
@@ -123,7 +129,8 @@ void StatusBarSettingsActivity::activateIndex(const int index) {
 }
 
 void StatusBarSettingsActivity::handleSelection() {
-  switch (nav.selected) {
+  if (nav.selected < 0 || nav.selected >= visibleItemCount) return;
+  switch (items_[nav.selected]) {
     case ITEM_HIDE_STATUS_BAR:
       SETTINGS.statusBarHidden = (SETTINGS.statusBarHidden + 1) % 2;
       break;
@@ -162,6 +169,9 @@ void StatusBarSettingsActivity::handleSelection() {
     case ITEM_BATTERY:
       SETTINGS.statusBarBattery = (SETTINGS.statusBarBattery + 1) % 2;
       break;
+    case ITEM_CURRENT:
+      SETTINGS.statusBarCurrent = (SETTINGS.statusBarCurrent + 1) % 2;
+      break;
     case ITEM_XTC_STATUS_BAR:
       optionPopup.show(StrId::STR_XTC_STATUS_BAR, xtcStatusBarNames, XTC_STATUS_BAR_ITEMS, SETTINGS.xtcStatusBarMode,
                        [this](int idx) {
@@ -178,8 +188,8 @@ void StatusBarSettingsActivity::handleSelection() {
   SETTINGS.saveToFile();
 }
 
-std::string StatusBarSettingsActivity::rowValueText(const int index) {
-  switch (index) {
+std::string StatusBarSettingsActivity::rowValueText(const int item) {
+  switch (item) {
     case ITEM_PROGRESS_BAR:
       return I18N.get(progressBarNames[SETTINGS.statusBarProgressBar]);
     case ITEM_PROGRESS_BAR_THICKNESS:
@@ -213,7 +223,7 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
   // rowValues_ strings (no array growth) rather than building a new
   // items/values vector on every render.
   for (int i = 0; i < visibleItemCount; i++) {
-    rowValues_[i] = rowValueText(i);
+    rowValues_[i] = rowValueText(items_[i]);
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
   }
   GUI.setCheckboxRow(rowItems_[ITEM_HIDE_STATUS_BAR], SETTINGS.statusBarHidden);
@@ -222,6 +232,8 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
   GUI.setCheckboxRow(rowItems_[ITEM_CHAPTER_PAGE_COUNT], SETTINGS.statusBarChapterPageCount);
   GUI.setCheckboxRow(rowItems_[ITEM_BOOK_PROGRESS_PERCENTAGE], SETTINGS.statusBarBookProgressPercentage);
   GUI.setCheckboxRow(rowItems_[ITEM_BATTERY], SETTINGS.statusBarBattery);
+  // The items above are always shown, so their row is their item number; this one is not.
+  if (items_[ITEM_CURRENT] == ITEM_CURRENT) GUI.setCheckboxRow(rowItems_[ITEM_CURRENT], SETTINGS.statusBarCurrent);
 
   fui::ListProps props;
   props.items = rowItems_;
