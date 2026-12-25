@@ -387,6 +387,7 @@ device, then pulls. The result line says how many were sent ("Sent 2 notes from 
   your version is sent as the note and the conflict copy is sent too. In Obsidian you end up
   with both texts, and you keep the one you want. A second conflict on the same day (or with no
   clock) gets its own copy, `Note (conflict 2026-10-28 2).md`: an earlier copy is never replaced.
+  When both sides hold exactly the same text, no copy is made.
 - A note deleted on the device (or on its web page or in the companion app) is marked deleted on
   the server, like Obsidian does. A renamed note is sent as the old one deleted and the new one
   created. These deletes are recorded in `deleted.txt` next to `changed.txt`, in the vault's

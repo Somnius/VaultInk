@@ -409,7 +409,8 @@ livesync::Transport transport(const Profile& p) {
 #ifndef SIMULATOR  // the simulator's own HTTP client does not count them
       const bool tls = base.rfind("https://", 0) == 0;
       while (connectsLogged < http.connectionsOpened()) {
-        LOG_INF("LSY", "LSY connect #%u (%s)", static_cast<unsigned>(++connectsLogged),
+        ++connectsLogged;  // not inside LOG_INF: a build without logs drops its arguments, and this would never end
+        LOG_INF("LSY", "LSY connect #%u (%s)", static_cast<unsigned>(connectsLogged),
                 tls ? "new TLS session" : "new connection, no TLS");
         logMemory("connected");
       }

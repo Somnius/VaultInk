@@ -703,6 +703,13 @@ class Run {
       }
       i = end;
     }
+    // The server already has the very text the note has here (the same edit on both sides, or this device's own push
+    // whose answer was lost): nothing to keep twice. The note stays listed and is sent on top of this revision.
+    if (conflict && !renamed && fs.same(o.vaultDir + "/" + entry.path)) {
+      fs.drop();
+      map[entry.id] = entry.path;
+      return Wrote::Yes;
+    }
     // An earlier conflict copy is never replaced: with the same text it is the copy, else the next
     // free number is taken.
     bool kept = false;

@@ -698,3 +698,32 @@ TEST(LiveSyncEngine, DescribeResponse) {
   const std::string line = livesync::describeResponse("changes", 502, info, longBody, nullptr, true);
   EXPECT_NE(line.find("starts \"" + std::string(80, 'x') + "\""), std::string::npos);
 }
+
+TEST(LiveSyncEngine, TheSameTextOnBothSidesMakesNoConflictCopy) {
+  Fixture f;
+  f.options.conflictDate = "D";
+  int copies = 0;
+  f.options.onConflictCopy = [&](const std::string&) { ++copies; };
+  livesync::SyncStats stats;
+  std::string error;
+  setDoc(f, "f:n", "N.md", "first");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  f.options.locallyChanged = [](const std::string& p) { return p == "N.md"; };
+  f.sd.files[DEMO + "N.md"] = "second";
+  setDoc(f, "f:n", "N.md", "second");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(stats.conflicts, 0);
+  EXPECT_EQ(copies, 0);
+  EXPECT_EQ(f.sd.files[DEMO + "N.md"], "second");
+  EXPECT_FALSE(f.sd.files.count(DEMO + "N (conflict D).md"));
+  // Another text is still kept next to it, and so is the server's text of a note deleted here.
+  setDoc(f, "f:n", "N.md", "third");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(f.sd.files[DEMO + "N.md"], "second");
+  EXPECT_EQ(f.sd.files[DEMO + "N (conflict D).md"], "third");
+  f.sd.files.erase(DEMO + "N.md");
+  setDoc(f, "f:n", "N.md", "fourth");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_FALSE(f.sd.files.count(DEMO + "N.md"));
+  EXPECT_EQ(f.sd.files[DEMO + "N (conflict D 2).md"], "fourth");
+}
