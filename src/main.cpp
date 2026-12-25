@@ -67,6 +67,7 @@
 #include "util/ButtonNavigator.h"
 #include "util/DebugLog.h"
 #include "util/DevLinkDevice.h"
+#include "util/FileDates.h"
 #include "util/LiveSyncDevice.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenLock.h"
@@ -840,6 +841,7 @@ void setup() {
     return;
   }
 
+  filedates::begin();
   HalSystem::checkPanic();
 
   APP_STATE.loadFromFile();
@@ -859,6 +861,10 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+  // Push the saved timezone's POSIX rule into the clock (migrating the legacy
+  // UTC-offset setting on first boot after the update). Before the debug log: the copy of a crash report it makes
+  // gets its date from the clock.
+  timezones::applyToClock();
   debuglog::begin(rebootedFromPanic);
   // For the debug log: why this boot happened (power key, USB, a timer, a reset...).
 #ifndef SIMULATOR
@@ -866,9 +872,6 @@ void setup() {
           static_cast<int>(gpio.getWakeupReason()), static_cast<int>(esp_sleep_get_wakeup_cause()),
           static_cast<int>(esp_reset_reason()));
 #endif
-  // Push the saved timezone's POSIX rule into the clock (migrating the legacy
-  // UTC-offset setting on first boot after the update).
-  timezones::applyToClock();
   RECENT_BOOKS.loadFromFile();
   FAVOURITES.load();
   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
