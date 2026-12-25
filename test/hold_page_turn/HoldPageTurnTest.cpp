@@ -95,3 +95,12 @@ TEST(HoldPageTurn, SurvivesTheMillisWrap) {
   hold.update(nextDown(), 0xFFFFFF00u, 100, false);
   EXPECT_EQ(hold.update(nextHeld(600), 0xFFFFFF00u + 600, 100, false), 1);
 }
+
+TEST(HoldPageTurn, TheScreenshotComboEndsTheRun) {
+  HoldPageTurn hold;
+  hold.update(nextDown(), 1000, 100, false);
+  HoldPageTurn::cancelAll();
+  EXPECT_EQ(hold.update(nextHeld(2500), 3500, 100, false), 0);
+  hold.update(nextDown(), 5000, 100, false);  // a new press works again
+  EXPECT_EQ(hold.update(nextHeld(600), 5600, 100, false), 1);
+}

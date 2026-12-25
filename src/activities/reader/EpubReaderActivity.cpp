@@ -1272,6 +1272,10 @@ void EpubReaderActivity::loop() {
   pendingScrollPixels = swipeScrollPixels;
   const bool succeeded = pageTurn(!prevTriggered);
   notePageTurn(!prevTriggered, succeeded);
+  if (fromHold && !succeeded) {  // the start of the book: nothing new to draw
+    holdPageTurn.stop();
+    return;
+  }
   if (succeeded && (touch.prev || touch.next)) haptic_feedback::touchAction();
   requestUpdate();
 }

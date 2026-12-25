@@ -1225,6 +1225,7 @@ void loop() {
   static bool screenshotComboActive = false;
   if (gpio.isPressed(HalGPIO::BTN_POWER) && gpio.isPressed(HalGPIO::BTN_DOWN)) {
     screenshotComboActive = true;
+    HoldPageTurn::cancelAll();
     if (screenshotButtonsReleased) {
       screenshotButtonsReleased = false;
       {
