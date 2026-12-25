@@ -246,8 +246,10 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                              "frontButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Enum(StrId::STR_LONG_PRESS_BEHAVIOR, &CrossPointSettings::longPressButtonBehavior,
                          {StrId::STR_LONG_PRESS_BEHAVIOR_OFF, StrId::STR_LONG_PRESS_BEHAVIOR_SKIP,
-                          StrId::STR_LONG_PRESS_BEHAVIOR_ORIENTATION},
+                          StrId::STR_LONG_PRESS_BEHAVIOR_ORIENTATION, StrId::STR_LONG_PRESS_BEHAVIOR_TURN},
                          "longPressButtonBehavior", StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Value(StrId::STR_HOLD_TURN_INTERVAL, &CrossPointSettings::holdTurnInterval, {1, 10, 1},
+                          "holdTurnInterval", StrId::STR_CAT_CONTROLS));
   emit(buildLongPressMenuSetting());
   // Double-click power frontlight shortcut only exists on the X4 Pro.
   if (BoardConfig::isX4Pro())

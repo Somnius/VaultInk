@@ -55,6 +55,7 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/reader/HoldPageTurn.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "activities/util/LockActivity.h"
 #include "activities/util/WelcomeGuideActivity.h"
@@ -1207,6 +1208,9 @@ void loop() {
       remoteActed || activityManager.preventAutoSleep()) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
+    // cppcheck-suppress knownConditionTrueFalse ; set by the reader, in another file
+  } else if (HoldPageTurn::running(millis())) {
+    powerManager.setPowerSaving(false);  // full speed, but the sleep timer goes on: the button may be stuck in a bag
   }
 
   // Let wake continue as soon as its hold has been verified. The release can
@@ -1389,7 +1393,9 @@ void loop() {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
+    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load() &&
+        // cppcheck-suppress knownConditionTrueFalse ; as above
+        !HoldPageTurn::running(millis())) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       // Sleep in short slices and wake the poll as soon as a button contact closes.

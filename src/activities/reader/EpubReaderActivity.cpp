@@ -1213,12 +1213,17 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
+  auto [prevTriggered, nextTriggered, fromTilt, fromHold] = ReaderUtils::detectPageTurn(mappedInput, holdPageTurn);
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) {
     // Nothing to act on in this frame: build more of the chapter.
     backgroundBuildTick();
+    return;
+  }
+
+  if (fromHold && isAtEndOfBook()) {  // the run ends here: it must not go on to Home or back into the book
+    holdPageTurn.stop();
     return;
   }
 
@@ -1256,7 +1261,8 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  if (turnGuardActive) {
+  // A held button has its own interval, and HoldPageTurn already left out the turns that came during a draw.
+  if (turnGuardActive && !fromHold) {
     pendingManualTurn = prevTriggered ? -1 : 1;
     pendingManualTurnTouch = touch.prev || touch.next;
     pendingTurnPixels = swipeScrollPixels;

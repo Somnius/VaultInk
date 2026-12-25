@@ -195,6 +195,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     OFF = 0,
     CHAPTER_SKIP = 1,
     ORIENTATION_CHANGE = 2,
+    TURN_PAGES = 3,  // pages keep turning while the button is held (kos25k #43)
     LONG_PRESS_BUTTON_BEHAVIOR_COUNT
   };
 
@@ -384,6 +385,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t hideBatteryPercentage = HIDE_NEVER;
   // Long-press page turn button behavior
   uint8_t longPressButtonBehavior = OFF;
+  // With TURN_PAGES: tenths of a second between two pages, 1-10
+  uint8_t holdTurnInterval = 5;
   // Long-press Confirm function in EPUB reader (cycles through LONG_PRESS_MENU_FUNCTION values).
   // Defaults to Disabled so shortcut-based bookmark toggling remains opt-in.
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;

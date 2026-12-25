@@ -12,8 +12,10 @@
 #include <string_view>
 
 #include "HapticFeedback.h"
+#include "HoldPageTurn.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
+#include "activities/RenderLock.h"
 
 namespace ReaderUtils {
 
@@ -59,6 +61,12 @@ inline void applyOrientation(GfxRenderer& renderer, const uint8_t orientation) {
   }
 }
 
+// A page button turns the page as it goes down, unless holding it does something else than turning pages.
+inline bool pageButtonsTurnOnPress() {
+  return SETTINGS.longPressButtonBehavior == CrossPointSettings::OFF ||
+         SETTINGS.longPressButtonBehavior == CrossPointSettings::TURN_PAGES;
+}
+
 struct FrontPageTurnButtons {
   MappedInputManager::Button previous;
   MappedInputManager::Button next;
@@ -74,10 +82,11 @@ struct PageTurnResult {
   bool prev;
   bool next;
   bool fromTilt;
+  bool fromHold;  // a page after the first one, the button is still down
 };
 
-inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
-  const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;
+inline PageTurnResult detectPageTurn(const MappedInputManager& input, HoldPageTurn& hold) {
+  const bool usePress = pageButtonsTurnOnPress();
   // Read both events every time so a direction that is switched off doesn't keep a stale one (kos25k #46).
   const bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward() && SETTINGS.tiltDirection != 2;
   const bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack() && SETTINGS.tiltDirection != 1;
@@ -93,7 +102,18 @@ inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   const bool next = input.homeButtonAction() == HomeButtonAction::NextPage || tiltNext ||
                     pageButtonTriggered(MappedInputManager::Button::PageForward) || powerTurn ||
                     pageButtonTriggered(frontButtons.next);
-  return {prev, next, tiltPrev || tiltNext};
+  if (SETTINGS.longPressButtonBehavior == CrossPointSettings::TURN_PAGES) {
+    const auto pageBack = MappedInputManager::Button::PageBack;
+    const auto pageForward = MappedInputManager::Button::PageForward;
+    const int turn = hold.update({input.wasPressed(pageBack) || input.wasPressed(frontButtons.previous),
+                                  input.wasPressed(pageForward) || input.wasPressed(frontButtons.next),
+                                  input.isPressed(pageBack) || input.isPressed(frontButtons.previous),
+                                  input.isPressed(pageForward) || input.isPressed(frontButtons.next),
+                                  static_cast<uint32_t>(input.getHeldTime())},
+                                 millis(), SETTINGS.holdTurnInterval * 100u, RenderLock::peek());
+    if (turn != 0 && !prev && !next) return {turn < 0, turn > 0, false, true};
+  }
+  return {prev, next, tiltPrev || tiltNext, false};
 }
 
 struct TouchPageTurn {

@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "EndOfBookOptions.h"
+#include "HoldPageTurn.h"
 #include "ReaderSession.h"
 #include "activities/Activity.h"
 
@@ -21,6 +22,7 @@ class ReaderActivity : public Activity {
   std::unique_ptr<EndOfBookOptions> endOfBookOptions;
   std::atomic<bool> endOfBookOptionsReady{false};
   ReaderSession readerSession;
+  HoldPageTurn holdPageTurn;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
   // Opened by Random page!: the book stays off the recents and off the Home card until it is opened by hand (kos25k

@@ -150,6 +150,8 @@ STR_LONG_PRESS_BEHAVIOR: "Παρατεταμένο πάτημα κουμπιού
 STR_LONG_PRESS_BEHAVIOR_OFF: "Ανενεργό"
 STR_LONG_PRESS_BEHAVIOR_SKIP: "Άλμα κεφαλαίου"
 STR_LONG_PRESS_BEHAVIOR_ORIENTATION: "Αλλαγή προσανατολισμού"
+STR_LONG_PRESS_BEHAVIOR_TURN: "Αλλαγή σελίδων"
+STR_HOLD_TURN_INTERVAL: "Ανά πόσο αλλάζει σελίδα με κράτημα"
 STR_LONG_PRESS_MENU: "Μενού με κράτημα"
 STR_FONT_PREVIEW_TEXT: "Ξεσκεπάζω την ψυχοφθόρα βδελυγμία"
 STR_FONT_FAMILY: "Γραμματοσειρά"

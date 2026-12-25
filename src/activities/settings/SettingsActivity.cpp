@@ -785,6 +785,11 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
                static_cast<unsigned int>(SETTINGS.*(setting.valuePtr)));
       return valueBuffer;
     }
+    if (setting.nameId == StrId::STR_HOLD_TURN_INTERVAL) {
+      char seconds[12];
+      snprintf(seconds, sizeof(seconds), "%u.%u s", SETTINGS.holdTurnInterval / 10u, SETTINGS.holdTurnInterval % 10u);
+      return seconds;
+    }
     return std::to_string(SETTINGS.*(setting.valuePtr));
   }
   if (setting.type == SettingType::STRING && setting.stringOffset != 0) {
