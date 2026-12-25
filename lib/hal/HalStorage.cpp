@@ -197,7 +197,35 @@ bool HalStorage::exists(const char* path) { HAL_STORAGE_WRAPPED_CALL(exists, pat
 
 bool HalStorage::remove(const char* path) { HAL_STORAGE_WRAPPED_CALL(remove, path); }
 bool HalStorage::rename(const char* oldPath, const char* newPath) {
-  HAL_STORAGE_WRAPPED_CALL(rename, oldPath, newPath);
+  StorageLock lock;
+  // SdFat gives a renamed file the date of the rename on exFAT cards (on FAT it keeps its own): put the old dates back,
+  // or every moved book and rotated log would look new.
+  struct Dates {
+    uint16_t made[2] = {}, changed[2] = {};
+    bool read(FsFile& file) {
+      return file && file.getCreateDateTime(&made[0], &made[1]) && file.getModifyDateTime(&changed[0], &changed[1]);
+    }
+    bool operator==(const Dates& other) const = default;
+  };
+  Dates before, after;
+  FsFile old = SDCard.open(oldPath, O_RDONLY);
+  const bool dated = before.read(old);
+  old.close();
+  if (!SDCard.rename(oldPath, newPath)) return false;
+  if (!dated) return true;
+  FsFile file = SDCard.open(newPath, O_RDONLY);
+  if (after.read(file) && !(after == before)) {
+    const auto put = [&file](const uint8_t which, const uint16_t* d) {
+      return file.timestamp(which, FS_YEAR(d[0]), FS_MONTH(d[0]), FS_DAY(d[0]), FS_HOUR(d[1]), FS_MINUTE(d[1]),
+                            FS_SECOND(d[1]));
+    };
+    const bool madeKept =
+        put(T_CREATE, before.made);  // a date another program left empty is refused: the other one still counts
+    const bool changedKept = put(T_WRITE, before.changed);
+    if (!madeKept || !changedKept) LOG_ERR("SD", "Dates of %s not kept", newPath);
+  }
+  file.close();
+  return true;
 }
 
 bool HalStorage::replaceFile(const char* tmpPath, const char* path) {

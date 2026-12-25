@@ -16,8 +16,9 @@ void now(uint16_t* date, uint16_t* time) {
   struct tm local = {};
   if (epoch > 0) localtime_r(&epoch, &local);
   if (epoch > 0 && pack(local, *date, *time)) return;
-  *date = FS_DATE(2024, 1, 1);
-  *time = 0;
+  // SdFat's own date for a file without a clock, which every file had before: new ones don't sort below those.
+  *date = FS_DEFAULT_DATE;
+  *time = FS_DEFAULT_TIME;
 }
 }  // namespace
 

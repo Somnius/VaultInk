@@ -16,7 +16,7 @@ inline bool pack(const struct tm& t, uint16_t& date, uint16_t& time) {
 }
 
 // Gives the SD library the clock. Before the clock is known (a board without a clock chip that has never been online)
-// files get 2024-01-01, a date that can't be taken for a real one.
+// files get SdFat's own date, 1 January of the year of the build, as every file did before.
 void begin();
 
 }  // namespace filedates
