@@ -148,6 +148,11 @@ using SyncProgress = std::function<void(int done, const std::string& path)>;
 bool syncOnce(const Transport& net, const FileStore& fs, const Key master, const SyncOptions& options, SyncStats& stats,
               std::string& error, const SyncProgress& progress = nullptr);
 
+// The database's version, encryption and salt are the ones this profile was set up with. Asked before notes are sent:
+// one encrypted with an old passphrase could not be opened by any device, and would stop them all.
+bool remoteMatches(const Transport& net, const FileStore& fs, const Key master, const SyncOptions& options,
+                   std::string& error);
+
 // A path from the database that is safe to write under the vault folder (no "..", no leading
 // '/', no characters FAT can't store).
 bool safeVaultPath(const std::string& path);

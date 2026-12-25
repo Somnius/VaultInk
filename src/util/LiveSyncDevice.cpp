@@ -619,9 +619,41 @@ livesync::SyncOptions options(const Profile& p) {
   return o;
 }
 
+namespace {
+// A state file is replaced by removing it and renaming its new copy: a power cut between the two leaves the copy only.
+// With the checkpoint there (saved last) the copy is whole, and it is taken back.
+bool recoverState(const std::string& stateDir) {
+  if (!Storage.exists((stateDir + "/checkpoint").c_str())) return true;
+  // cppcheck-suppress useStlAlgorithm
+  for (const char* name : {"/files.tsv", "/revs.tsv", "/skipped.txt"}) {
+    const std::string file = stateDir + name, copy = file + ".tmp";
+    if (!Storage.exists(file.c_str()) && Storage.exists(copy.c_str()) && !Storage.rename(copy.c_str(), file.c_str())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Puts a note's document on the skip list, which the next pull asks for first: that brings its revision back without
+// pulling the whole vault again.
+bool askAgain(const livesync::FileStore& fs, const std::string& stateDir, const std::string& path,
+              const std::string& id) {
+  const std::string file = stateDir + "/" + livesync::SKIPPED_FILE;
+  std::string text;
+  if (!fs.readAll(file, text) && fs.exists(file)) return false;
+  if (text.find("\t" + id + "\n") != std::string::npos) return true;
+  if (!text.empty() && text.back() != '\n') text += '\n';
+  return fs.writeAll(file, text + path + "\tits revision is missing\t" + id + "\n");
+}
+}  // namespace
+
 bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
-  if (!p.canPush()) return true;
   const auto o = options(p);
+  if (!recoverState(o.stateDir)) {
+    error = "Could not read the sync state on the SD card.";
+    return false;
+  }
+  if (!p.canPush()) return true;
   std::vector<std::string> changed;
   if (!vaultedit::changedList(o.vaultDir, changed)) {
     error = "Could not read the list of changed notes on the SD card.";
@@ -637,7 +669,15 @@ bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
     error = "Could not read the sync state on the SD card.";
     return false;
   }
+  // The revisions are gone although there was a sync: sending now would save a list with only the notes sent, and the
+  // others could never be sent again. The pull brings them all back first; then the caller sends (as after a conflict).
+  const std::string checkpoint = o.stateDir + "/checkpoint";
+  if (Storage.exists(checkpoint.c_str()) && !Storage.exists((o.stateDir + "/revs.tsv").c_str())) {
+    stats.conflicts += static_cast<int>(changed.size());
+    return true;
+  }
   const auto net = transport(p);
+  if (!livesync::remoteMatches(net, fs, p.master, o, error)) return false;
   const livesync::PushIdentity identity{p.hashedPass, p.passDigest, p.idKey, p.nfcPaths};
   const livesync::RandomFill random = [](uint8_t* out, size_t len) { esp_fill_random(out, len); };
   const time_t now = static_cast<time_t>(trustedtime::trustedNow());
@@ -690,6 +730,11 @@ bool pushChanges(Profile& p, PushStats& stats, std::string& error) {
         break;
       case livesync::PushResult::Conflict:
         ++stats.conflicts;  // the pull saves the server's text beside it; the next sync sends ours
+        // A note of an earlier sync without its revision (a list damaged as above by an older version).
+        if (item.knownRev.empty() && ids.count(item.knownId) && !askAgain(fs, o.stateDir, rel, item.knownId)) {
+          error = "Could not save the sync state on the SD card.";
+          return false;
+        }
         break;
       case livesync::PushResult::Skipped:
         if (!error.empty()) {

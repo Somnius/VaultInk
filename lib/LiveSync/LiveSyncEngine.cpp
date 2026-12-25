@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -152,6 +153,8 @@ class Run {
       std::string& error, const SyncProgress& progress)
       : net(net), fs(fs), master(master), o(o), stats(stats), error(error), progress(progress) {}
 
+  bool remoteMatches() { return checkRemote(); }
+
   bool run() {
     if (!o.localChangesKnown) {
       error = "Could not read the list of changed notes on the SD card.";
@@ -168,7 +171,15 @@ class Run {
       return false;
     }
     // A map that is gone (a power cut while it was replaced) comes back only with a whole pull.
-    if (!fs.exists(mapFile) || !fs.exists(revFile)) since = "0";
+    // The checkpoint goes back first: the maps are saved again below, and a sync that stops after that would otherwise
+    // go on from the old checkpoint with nearly empty maps.
+    if (!fs.exists(mapFile) || !fs.exists(revFile)) {
+      since = "0";
+      if (fs.exists(seqFile) && !fs.writeAll(seqFile, since)) {
+        error = "Could not save the sync state on the SD card.";
+        return false;
+      }
+    }
     stage("state loaded, " + std::to_string(map.size()) + " files known, " + std::to_string(revs.size()) +
           " revisions");
     // The files the last sync left out come first; the ones that fail again go back on the list.
@@ -261,6 +272,11 @@ class Run {
     return info;
   }
 
+  static std::string refused(const int status) {
+    if (status == 401 || status == 403) return "The server refused the user name or password.";
+    return status < 0 ? std::string("No answer from the server.") : "Server answered " + std::to_string(status) + ".";
+  }
+
   bool checkRemote() {
     std::string response;
     int status = net.request("GET", "obsydian_livesync_version", "", response);
@@ -277,9 +293,7 @@ class Run {
       }
     } else if (status != 404) {
       log(describeResponse("version", status, infoFor(response), response, nullptr, true));
-      error = status == 401 || status == 403 ? "The server refused the user name or password."
-              : status < 0                   ? std::string("No answer from the server.")
-                                             : "Server answered " + std::to_string(status) + ".";
+      error = refused(status);
       return false;
     }
     status = net.request("GET", "_local/obsidian_livesync_sync_parameters", "", response);
@@ -289,7 +303,9 @@ class Run {
     if (status != 200 || parsed != DeserializationError::Ok) {
       log(describeResponse("parameters", status, infoFor(response), response, status == 200 ? parsed.c_str() : nullptr,
                            true));
-      error = "The database has no LiveSync encryption settings (is end-to-end encryption on?).";
+      error = status == 200 || status == 404
+                  ? std::string("The database has no LiveSync encryption settings (is end-to-end encryption on?).")
+                  : refused(status);
       return false;
     }
     if (std::string(p["pbkdf2salt"] | "") != o.saltB64) {
@@ -508,13 +524,18 @@ class Run {
     return true;
   }
 
+  // Once per document: one on the skip list can come again in the change list.
+  void countConflict(const std::string& id) {
+    if (conflicted.insert(id).second) ++stats.conflicts;
+  }
+
   // A file deleted on the server (or replaced by another path) goes to the trash, not away.
   bool trash(const std::string& id) {
     const auto it = map.find(id);
     if (it == map.end()) return true;
     const std::string from = o.vaultDir + "/" + it->second;
     if (o.locallyChanged && o.locallyChanged(it->second)) {  // changed here: it stays, still known
-      ++stats.conflicts;
+      countConflict(id);
       return true;
     }
     // The card holds one file for paths that differ only in case: when another document has that
@@ -705,7 +726,10 @@ class Run {
     }
     // The server already has the very text the note has here (the same edit on both sides, or this device's own push
     // whose answer was lost): nothing to keep twice. The note stays listed and is sent on top of this revision.
-    if (conflict && !renamed && fs.same(o.vaultDir + "/" + entry.path)) {
+    // A path that differs only in capitals is the same file on the card.
+    const auto known = map.find(entry.id);
+    const bool sameFile = !renamed || (known != map.end() && cardKey(known->second) == cardKey(entry.path));
+    if (conflict && sameFile && fs.same(o.vaultDir + "/" + entry.path)) {
       fs.drop();
       map[entry.id] = entry.path;
       return Wrote::Yes;
@@ -731,7 +755,7 @@ class Run {
     }
     if (conflict) {
       map[entry.id] = entry.path;
-      ++stats.conflicts;
+      countConflict(entry.id);
       if (o.onConflictCopy) o.onConflictCopy(path);
       return Wrote::Yes;
     }
@@ -751,6 +775,7 @@ class Run {
   std::map<std::string, std::string> revs;  // id -> the _rev last pulled (what a push builds on)
   std::map<std::string, Skip> skips;        // id -> the files this sync left out
   std::string skipFile;
+  std::set<std::string> conflicted;  // the documents counted in stats.conflicts
   bool hadSkipFile = false;
   bool listFull = false;     // a file could not be listed: the sync stops (see applyInBatches)
   bool sizeTrouble = false;  // the last request failed because its answer was too big for the device
@@ -782,6 +807,13 @@ bool safeVaultPath(const std::string& path) {
     start = end + 1;
   }
   return true;
+}
+
+bool remoteMatches(const Transport& net, const FileStore& fs, const Key master, const SyncOptions& options,
+                   std::string& error) {
+  SyncStats stats;
+  const SyncProgress progress;
+  return Run(net, fs, master, options, stats, error, progress).remoteMatches();
 }
 
 bool syncOnce(const Transport& net, const FileStore& fs, const Key master, const SyncOptions& options, SyncStats& stats,

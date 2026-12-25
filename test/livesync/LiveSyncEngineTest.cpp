@@ -727,3 +727,81 @@ TEST(LiveSyncEngine, TheSameTextOnBothSidesMakesNoConflictCopy) {
   EXPECT_FALSE(f.sd.files.count(DEMO + "N.md"));
   EXPECT_EQ(f.sd.files[DEMO + "N (conflict D 2).md"], "fourth");
 }
+
+TEST(LiveSyncEngine, RemoteMatchesOnlyTheDatabaseOfTheSetup) {
+  Fixture f;
+  std::string error;
+  EXPECT_TRUE(livesync::remoteMatches(f.net, f.sd.fs(), f.master, f.options, error)) << error;
+  EXPECT_TRUE(f.sd.files.empty());
+  f.options.saltB64 = "AAAA";
+  EXPECT_FALSE(livesync::remoteMatches(f.net, f.sd.fs(), f.master, f.options, error));
+  EXPECT_NE(error.find("passphrase changed"), std::string::npos);
+}
+
+TEST(LiveSyncEngine, RemoteMatchesTellsALostConnectionFromMissingSettings) {
+  Fixture f;
+  int status = 503;
+  const auto ask = f.net.request;
+  f.net.request = [&](const char* m, const std::string& path, const std::string& body, std::string& out) {
+    return path.find("sync_parameters") == std::string::npos ? ask(m, path, body, out) : status;
+  };
+  std::string error;
+  EXPECT_FALSE(livesync::remoteMatches(f.net, f.sd.fs(), f.master, f.options, error));
+  EXPECT_EQ(error, "Server answered 503.");
+  status = -1;
+  EXPECT_FALSE(livesync::remoteMatches(f.net, f.sd.fs(), f.master, f.options, error));
+  EXPECT_EQ(error, "No answer from the server.");
+  status = 404;
+  EXPECT_FALSE(livesync::remoteMatches(f.net, f.sd.fs(), f.master, f.options, error));
+  EXPECT_NE(error.find("no LiveSync encryption settings"), std::string::npos);
+}
+
+TEST(LiveSyncEngine, TheSameTextUnderOtherCapitalsMakesNoConflictCopy) {
+  Fixture f;
+  f.sd.ignoresCase = true;
+  f.options.conflictDate = "D";
+  livesync::SyncStats stats;
+  std::string error;
+  setDoc(f, "f:n", "note.md", "text");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  f.options.locallyChanged = [](const std::string& p) { return p == "note.md" || p == "Note.md"; };
+  setDoc(f, "f:n", "Note.md", "text");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(stats.conflicts, 0);
+  EXPECT_FALSE(f.sd.files.count(DEMO + "Note (conflict D).md"));
+}
+
+TEST(LiveSyncEngine, AMissingMapPutsTheCheckpointBackBeforeAnythingIsSaved) {
+  Fixture f;
+  livesync::SyncStats stats;
+  std::string error;
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  const size_t all = f.sd.files["/.vaultink/x/livesync/revs.tsv"].size();
+  f.sd.files.erase("/.vaultink/x/livesync/revs.tsv");
+  f.sd.files[f.skipList] = "gone.md\twhy\tf:gone\n";
+  const auto ask = f.net.request;
+  f.net.request = [&](const char* m, const std::string& path, const std::string& body, std::string& out) {
+    return path.rfind("_changes", 0) == 0 ? -1 : ask(m, path, body, out);
+  };
+  EXPECT_FALSE(f.sync(stats, error));  // stops after the retried file, with the maps saved
+  f.net.request = ask;
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(f.sd.files["/.vaultink/x/livesync/revs.tsv"].size(), all);
+}
+
+TEST(LiveSyncEngine, ANoteOnTheSkipListAndInTheChangesIsOneConflict) {
+  Fixture f;
+  f.options.conflictDate = "D";
+  livesync::SyncStats stats;
+  std::string error;
+  setDoc(f, "f:n", "N.md", "first");
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  f.options.locallyChanged = [](const std::string& p) { return p == "N.md"; };
+  f.sd.files[DEMO + "N.md"] = "here";
+  setDoc(f, "f:n", "N.md", "there");
+  f.sd.files[f.skipList] = "N.md\tits revision is missing\tf:n\n";
+  ASSERT_TRUE(f.sync(stats, error)) << error;
+  EXPECT_EQ(stats.conflicts, 1);
+  EXPECT_EQ(f.sd.files[DEMO + "N (conflict D).md"], "there");
+  EXPECT_FALSE(f.sd.files.count(DEMO + "N (conflict D 2).md"));
+}

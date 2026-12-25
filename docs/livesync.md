@@ -399,6 +399,13 @@ device, then pulls. The result line says how many were sent ("Sent 2 notes from 
   computer, a card error) is not deleted on the server. It stays on the list, the result line
   counts it ("1 changed notes were not sent") and the log names it. Put the file back, or make a
   note of that name on the device and delete it there, and the next sync sends that.
+- A note **edited or added on a computer** (the card in a card reader, USB drive mode) is not on the
+  list either: it is not sent, and when the same note later changes on the server, the next sync
+  replaces the text on the card without keeping a copy. A whole pull (a new setup, a damaged sync
+  state) replaces it too. Edit on the device, on its web page, in the
+  companion app or in Obsidian instead.
+- When the database's passphrase was changed on the server, nothing is sent. The sync stops with
+  "The database's passphrase changed. Import the setup again." and the notes stay on the list.
 - When the whole vault folder is gone, the vault is pulled again from the start. The lists of
   changes not sent yet are renamed to `changed.txt.old` and `deleted.txt.old`; nothing is deleted
   on the server.
