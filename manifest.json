@@ -1,0 +1,11 @@
+{
+  "name": "VaultInk",
+  "version": "0.81.0",
+  "built": "2027-01-01",
+  "commit": "f1efe5cd",
+  "new_install_prompt_erase": true,
+  "builds": [
+    { "chipFamily": "ESP32-S3", "parts": [ { "path": "vaultink-x4pro-factory.bin", "offset": 0 } ] },
+    { "chipFamily": "ESP32-C3", "parts": [ { "path": "vaultink-x3-x4-factory.bin", "offset": 0 } ] }
+  ]
+}
