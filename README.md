@@ -40,7 +40,7 @@ and follow their links. Later on you'll be able to edit and sync them too.
 It's free and open source (my code is MIT; the firmware binaries are GPL-3.0-or-later, see [License](#license)). It is not affiliated with Obsidian, Xteink or CrossPoint.
 
 > [!WARNING]
-> **Still early.** VaultInk is at 0.80.4. Releases from 0.8.2 on have been tested on a real X4 Pro by one
+> **Still early.** VaultInk is at 0.81.0. Releases from 0.8.2 on have been tested on a real X4 Pro by one
 > tester (kos25k, UC8279 screen); the bugs he found are fixed and listed in the release notes. Much of the
 > newest work has been checked on his device up to 0.66.0 (the status bar page number, Hide Status Bar, search,
 > the Library and the battery page among them). Some of it has only run in the simulator so far: MOBI and AZW
@@ -91,6 +91,10 @@ Page background contrast with a preview, Random page!, the Library's format filt
 MOBI and AZW books, the status bar options with the book page number, and Advanced Typography.
 
 More screenshots are in the sections below and in [docs/](docs/).
+
+## New in 0.81.0: twist or hold to turn pages, file dates, and many fixes
+
+On the X3 you can turn pages by twisting the reader like a steering wheel, and see the battery current in the status bar. On every reader, holding a page button can keep the pages turning, and the files it writes carry the real date and time. LiveSync deletes on the server only what you deleted or renamed on purpose, and there are many fixes for books, the web page, WebDAV and the Library. Computer tests and builds only so far, not run on a reader yet; the whole list is in the [changelog](CHANGELOG.md).
 
 ## New in 0.80.4: tilt page turn settings on the X3
 

@@ -2,6 +2,27 @@
 
 Every release, newest first. The device shows the new entries once after an update.
 
+## 0.81.0 (2027-01-01)
+
+New page turn options, real file dates, and many fixes.
+
+Computer tests and builds only, not run on a reader yet. LiveSync was tested against a local server: back up your vault before the first sync.
+
+- **Tilt Gesture** (X3): turn pages by tilting, twisting like a steering wheel, or either (kos25k #46).
+- **Hold to turn pages**: Long-Press Button Behavior > Turn Pages, every 0.1 to 1 second (kos25k #43).
+- **Battery current in the status bar** (X3), off by default (kos25k #49).
+- **Files the reader writes carry the real date and time** (kos25k #41).
+- **LiveSync**: only notes deleted or renamed on purpose are deleted on the server. Fewer conflict copies, and nothing is sent after a passphrase change until you import the setup again.
+- **Web page and WebDAV**: saved logins and keys can't be downloaded, and moving or replacing a file keeps the old one until the new one is in place.
+- **Books**: fixes for lost text in EPUB, PDF, MOBI, HTML and CHM, and for damaged files.
+- Fixes for bookmarks, Library, fonts, Habits, Sudoku and VaultEUC.
+
+Good to know:
+
+- Each book is processed once more when you first open it; big PDFs take minutes. In converted books your place can shift a little.
+- Notes you deleted on the reader but didn't sync before this update: delete them in Obsidian too.
+- OPDS logins go only to the catalog's own address, so books served from a second server with the same login are refused.
+
 ## 0.80.4 (2026-12-19)
 
 Tilt page turn settings on the X3.
